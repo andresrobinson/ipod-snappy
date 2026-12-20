@@ -1,5 +1,15 @@
 # ipod-snappy
 
+> [!CAUTION]
+> ## ⚠️ READ THIS FIRST: this is vibe-coded and NOT ready to use
+>
+> - **Vibe-coded.** Nearly all of this was written by AI coding agents, with a person steering, testing on their own iPods and saying yes or no. It has not had expert human review.
+> - **Not a product.** It's a personal collection of tweaks for three specific iPods. It isn't polished, packaged, supported or finished, and parts of it (the Mini crossfade) are known to hang.
+> - **It can break your iPod.** Flashing modified firmware can leave an iPod unbootable, and the sync tools can corrupt or wipe a music library, ratings and play counts. Recovering may need Disk Mode, DFU or a restore, which erases the iPod.
+> - **No support, no warranty.** Issues and questions may never get an answer. Use at your own risk (see [LICENSE](LICENSE)).
+>
+> Read it, learn from it, borrow ideas. Don't point it at an iPod you can't afford to lose.
+
 Snappy patches the original iPod interface and audio player. Hold Select to like a song, browse by Album Artist, or start a station from your own library. The Linux sync tools preserve ratings and merge play history. Everything here builds and tests offline.
 
 | Model | Stock firmware | Snappy | Scope |

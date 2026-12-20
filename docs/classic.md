@@ -1,5 +1,8 @@
 # Classic 7G · 2.0.5 · Snappy 0.7.6
 
+> [!WARNING]
+> Vibe-coded, experimental and unsupported. It can brick this iPod or corrupt its library. See the [disclaimer](../README.md).
+
 | Patch | Effect | Default | Toggle |
 |---|---|---|---|
 | Menu cleanup, Genius off, no OTG | Compact music menus | On | Menus for visible rows |

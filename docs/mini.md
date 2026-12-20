@@ -1,5 +1,8 @@
 # Mini 2G · 1.4.1 · Snappy 0.5.2
 
+> [!WARNING]
+> Vibe-coded, experimental and unsupported. It can brick this iPod or corrupt its library. See the [disclaimer](../README.md).
+
 | Patch | Effect | Default | Toggle |
 |---|---|---|---|
 | gapless | Keep compatible audio continuous | On | Build |

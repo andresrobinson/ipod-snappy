@@ -1,5 +1,8 @@
 # Video 5.5G · 1.3 · Snappy 0.8.11
 
+> [!WARNING]
+> Vibe-coded, experimental and unsupported. It can brick this iPod or corrupt its library. See the [disclaimer](../README.md).
+
 | Patch | Effect | Default | Toggle |
 |---|---|---|---|
 | art_nowait, art_fast_poll | Remove disk sleeps, poll sooner | On | Build |
