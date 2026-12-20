@@ -14,6 +14,17 @@
 
 ![Three iPods connected to a Zoom LiveTrak L6 beneath an overhead webcam](docs/images/setup.jpg)
 
+## Start here
+
+| I want to… | → Read… |
+|---|---|
+| Understand a patch | [How it works](docs/how-it-works.md), then [Video](docs/video.md), [Classic](docs/classic.md) or [Mini](docs/mini.md) |
+| Look up a term | [Glossary](docs/glossary.md) |
+| Run host tests or build | [Quick start](#quick-start) and [stock firmware inputs](docs/how-it-works.md#inputs) |
+| Understand the risks | [Recovery](docs/how-it-works.md#usb-and-recovery) and [release checks](docs/testing.md) |
+
+## Models
+
 Snappy patches the original iPod interface and audio player. Hold Select to like a song, browse by Album Artist, or start a station from your own library. The Linux sync tools preserve ratings and merge play history. Everything here builds and tests offline.
 
 | Model | Stock firmware | Snappy | Scope |
@@ -40,7 +51,7 @@ scripts/install-hooks.sh
 make test
 ```
 
-Supply your own **unmodified** inputs. Set these variables to existing files. The names below are examples. [Check the stock hashes and formats](docs/how-it-works.md) first.
+Supply your own **unmodified** inputs. Set these variables to existing files. The names below are examples. [Verify each stock file](docs/how-it-works.md#inputs) before running the build script.
 
 ```sh
 export VIDEO_STOCK=local/video-stock.bin

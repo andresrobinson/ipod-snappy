@@ -2,7 +2,22 @@
 
 ## Inputs
 
-The paths come from environment variables. SHA-256 covers every byte, including padding. A different region, revision, archive or truncated partition can have the same display version. Stop on mismatch.
+### Obtain and verify stock firmware
+
+Start with your own backup of the unmodified Apple firmware for the [exact model and version](../README.md#models). Keep the files in the ignored `local/` directory.
+
+- **Video or Mini** — Use the complete firmware partition from a stock disk backup, including its padding. A whole disk image, music partition or update archive will have a different hash.
+- **Classic** — Use both decrypted components from your own stock backup. The boot file must include its IMG1 header. This project supplies neither the binaries nor decryption keys.
+
+Set the [example variables](../README.md#quick-start) to your file paths. From the repository root, run the line for your model before building.
+
+```sh
+sha256sum "$VIDEO_STOCK"
+sha256sum "$MINI_STOCK"
+sha256sum "$CLASSIC_OS" "$CLASSIC_NOR"
+```
+
+Compare all 64 hexadecimal digits for each file with its row below. **Stop on any mismatch.** Check the revision, file format and length even if the version shown on screen matches. The [release hashes](../firmware/releases.sha256) apply only to build outputs.
 
 | Variable | Required input | SHA-256 |
 |---|---|---|

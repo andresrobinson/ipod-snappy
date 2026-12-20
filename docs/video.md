@@ -25,7 +25,7 @@
 
 ## How this firmware is patched
 
-Run `firmware/video/build.sh` with [VIDEO_STOCK](how-it-works.md). Compare both images with [the release hashes](../firmware/releases.sha256). Only the 64 MB model is targeted.
+Run `firmware/video/build.sh` with [VIDEO_STOCK](how-it-works.md#inputs). Compare both images with [the release hashes](../firmware/releases.sha256). Only the 64 MB model is targeted.
 
 The [patcher](../firmware/video/patch/apply_patch.py) grows the PortalPlayer OS from `0x735A00` to `0x755A00`. The extra 128 KiB holds the linked [code](../firmware/video/patch/snappy.c) and constants. Add `0x4600` to a site for its file position. Tables show hexadecimal words, branch targets and pointer destinations. BL calls a hook. B transfers control without setting a return address. Test lines give the replacement and entry for albpl11 when linking moves a hook. The release changes 154 sites and albpl11 changes 163.
 

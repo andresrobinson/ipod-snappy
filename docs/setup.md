@@ -73,16 +73,11 @@ The first press may already have worked.
 
 ## Who does what
 
-This project is vibe-coded.
-
-- One human owner chooses the work and approves every firmware flash.
-  The owner judges the visuals and does the rare physical reset.
-- Claude Code is the lead AI agent.
-  It plans the work, writes briefs, runs device tests and checks results.
-- AI coding agents write the patches. Most are written by OpenAI Codex.
-- A different model reviews each patch before any device test.
-  Reviewers include Cursor’s Composer and other models.
-  The author and reviewer are always different models.
+This project is vibe-coded. The owner chooses the work, approves every flash,
+judges the visuals and handles physical resets. Claude Code plans the work,
+runs device tests and checks results. AI agents, mostly OpenAI Codex, write
+the patches. A different model, such as Cursor’s Composer, reviews each
+patch before any device test.
 
 ```mermaid
 flowchart TD

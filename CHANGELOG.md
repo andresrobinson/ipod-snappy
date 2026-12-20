@@ -2,6 +2,9 @@
 
 ## Documentation
 
+- Add a [reading guide](README.md#start-here), [glossary](docs/glossary.md) and [stock firmware checks](docs/how-it-works.md#inputs). Shorten the bench workflow and consolidate Mini release and XF2 hook tables.
+- Show how to install the host test dependencies when `make test` cannot find pytest.
+
 - Add the [bench photo and development process](docs/setup.md). Document independent review, device audits and measured release checks.
 - Allow the reviewed bench JPEG by path and digest in the privacy checker’s size rule.
 

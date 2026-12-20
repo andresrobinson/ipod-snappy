@@ -20,7 +20,7 @@
 
 ## How this firmware is patched
 
-Set [CLASSIC_OS and CLASSIC_NOR](how-it-works.md). Run `python3 firmware/classic/build.py`. Compare `build/classic/ram.bin` with [the release digest](../firmware/releases.sha256). The 129,024-byte decrypted body and the intermediate IMG1 are unsafe to flash directly.
+Set [CLASSIC_OS and CLASSIC_NOR](how-it-works.md#inputs). Run `python3 firmware/classic/build.py`. Compare `build/classic/ram.bin` with [the release digest](../firmware/releases.sha256). The 129,024-byte decrypted body and the intermediate IMG1 are unsafe to flash directly.
 
 The [builder](../firmware/classic/scripts/builder.py) repacks the EFI boot volume. Its Bds stub loads code at `0x083E7000` and an extension at `0x0BF80000`. Short branches reach local trampolines. Two bridges at `0x0BF80B2C` and `0x0BF80B4C` let Thumb functions call ARM services.
 
