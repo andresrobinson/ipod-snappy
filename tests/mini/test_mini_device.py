@@ -44,13 +44,14 @@ def test_flash_requires_local_approval_and_preserves_backup(tmp_path, monkeypatc
     monkeypatch.setattr(d, 'RELEASE_SIZE', 4)
     monkeypatch.setattr(d, 'RELEASE', d.sha(b'base'))
     monkeypatch.setattr(d, 'TEST', d.sha(b'test'))
-    monkeypatch.setattr(d, 'STAGE1', d.sha(b'prev'))
+    monkeypatch.setattr(d, 'STAGE1', d.sha(b'old1'))
+    monkeypatch.setattr(d, 'PREVIOUS', d.sha(b'prev'))
     image = tmp_path / 'candidate'
     image.write_bytes(b'test')
     monkeypatch.setattr(d, 'locate', lambda: {'devnum': 5})
     monkeypatch.setattr(d, 'state', lambda: dict(screen_id=d.DISK))
     monkeypatch.setattr(d, 'disk', lambda: 'blk')
-    monkeypatch.setattr(d, 'partition', Mock(side_effect=[b'base1234', b'prev1234', b'prev0000']))
+    monkeypatch.setattr(d, 'partition', Mock(side_effect=[b'base1234', b'old11234', b'prev1234', b'prev0000']))
     monkeypatch.setattr(d.ctl, 'find_mini_sg', lambda: 'sg')
     monkeypatch.setattr(d.xf, 'read_status', lambda _: dict(armed=0, arm_req=0))
     write = Mock()
@@ -65,6 +66,31 @@ def test_flash_requires_local_approval_and_preserves_backup(tmp_path, monkeypatc
            crossfade_enabled=True, shuffle_enabled=False, device=d.locate()))
     d.flash(image)
     d.flash(image)
+    d.flash(image)
     with pytest.raises(RuntimeError, match='differs'):
         d.flash(image)
-    assert write.call_count == 2 and d.recovery_image() == b'base1234'
+    assert write.call_count == 3 and d.recovery_image() == b'base1234'
+
+
+def test_local_serial_and_overrides(tmp_path, monkeypatch):
+    path = tmp_path / 'serial'
+    monkeypatch.delenv('MINI_SERIAL', raising=False)
+    assert d.ctl.mini_serial(path) is None
+    path.write_text('fixture\n')
+    assert d.ctl.mini_serial(path) == 'fixture'
+    for value in ('override', ''):
+        monkeypatch.setenv('MINI_SERIAL', value)
+        assert d.ctl.mini_serial(path) == value
+
+
+def test_default_roots(monkeypatch, tmp_path):
+    monkeypatch.delenv('IPOD_SYSFS', raising=False)
+    monkeypatch.delenv('IPOD_DEV_ROOT', raising=False)
+    monkeypatch.setattr(d.ctl, 'MINI_SERIAL', 'fixture')
+    glob = Mock(return_value=[])
+    monkeypatch.setattr(d.ctl.glob, 'glob', glob)
+    assert d.ctl.find_mini_usb_dir() is None
+    glob.assert_called_once_with('/sys/bus/usb/devices/*')
+    monkeypatch.setattr(d.ctl, 'find_mini_usb_dir', lambda: str(tmp_path))
+    glob.return_value = [str(tmp_path / 'sg0')]
+    assert d.ctl.find_mini_sg() == '/dev/sg0'

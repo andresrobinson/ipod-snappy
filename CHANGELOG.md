@@ -26,7 +26,10 @@
 
 ## Mini 0.5.2
 
-- Record four supervised hands-free recoveries and missing cause codes. Move experimental XF2 reset diagnostics to the stock IRAM mailbox and add an armed AAC coprocessor stall test. Hardware retention still needs verification.
+- Add an armed XF2 playback watchdog. A frozen PCM position during normal play triggers REBT with cause 23 after 1.5 seconds. Reproduce the earlier stage 7 timeout and check playback transitions in Unicorn.
+- Default Mini discovery to `/sys` and `/dev` and read `local/mini/serial` when `MINI_SERIAL` is unset.
+
+- Record four supervised hands-free recoveries and missing cause codes. Move experimental XF2 reset diagnostics to the stock IRAM mailbox and add an armed AAC coprocessor stall test. The later decoder test confirmed cause 3 survived REBT on hardware.
 - Follow REBT generations, boot from the USB screen and require an unarmed idle Main and matching XF2S cause. Add the legacy `--recovery-only` option and supervised Mini maintenance and audit commands.
 
 The release and tools-only images are unchanged by the separate [experimental supervisor reset](docs/mini.md#supervised-fault-injection--xhng).

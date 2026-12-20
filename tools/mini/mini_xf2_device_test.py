@@ -21,7 +21,8 @@ import mini_xf2_arm as xf
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[1]
 STATE = Path(os.environ.get('MINI_STATE') or ROOT / 'local/mini').expanduser()
-TEST = 'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4'
+TEST = '0c168488369345167dc150051253ea9d86bf320445f1c4acdcb53e32602043dc'
+PREVIOUS = 'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4'
 STAGE1 = '37b14d08cd1f7daf08aad43aed459b3255ed8e8ccba6cc99d513c191b04a2ff2'
 TOOLS_FW_SHA = '85fa24356675566c9d4bcb85bcbf8aed3ad569eb4016f0e35e96ee860e5e1e20'
 RELEASE = '74c33059e37fe63c42f1304682b7407e98c58c5f7006c92fed97aeedbba57924'
@@ -68,7 +69,7 @@ def state():
         if 'status=2' not in str(exc):
             raise
         b = ctl.find_mini_blk()
-        size = int(Path(os.environ['IPOD_SYSFS'], 'block', Path(b).name, 'size').read_text())
+        size = int(Path(os.getenv('IPOD_SYSFS', '/sys'), 'block', Path(b).name, 'size').read_text())
         check(size > 0 and all(Path(b+i).is_block_device() for i in ('1', '2')),
               'Mini rejected the state read and is not a populated disk')
         return dict(screen_id=DISK, manual_disk_mode=True)
@@ -277,9 +278,9 @@ def flash(path):
     if backup.exists():
         # Never replace a verified recovery partition during an XF2 upgrade.
         saved = recovery_image()
-        check(data == saved or (sha(data[:len(image)]) == STAGE1 and
+        check(data == saved or (sha(data[:len(image)]) in (STAGE1, PREVIOUS) and
                                 data[len(image):] == saved[len(image):]),
-              'Disk differs from backup or known Stage 1 installation')
+              'Disk differs from backup or known XF2 installation')
     else:
         check(sha(data[:RELEASE_SIZE]) in (RELEASE, TOOLS_FW_SHA, STOCK_SHA),
               'Unknown current firmware')

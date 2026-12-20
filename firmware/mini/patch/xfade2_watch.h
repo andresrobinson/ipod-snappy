@@ -4,7 +4,7 @@
 enum xf2_fault {
     XF_UI=1, XF_WORKER, XF_DECODER, XF_USB, XF_CACHE, XF_GAP, XF_POOL,
     XF_FORMAT, XF_GAIN, XF_QUIESCE, XF_SOURCE, XF_FRAME, XF_TAIL, XF_DRAIN,
-    XF_FALLBACK, XF_FIFO, XF_DETACH, XF_COP_YIELD, XF_USB_FLUSH, XF_USB_PRIME, XF_OPEN, XF_COP_PUBLISH
+    XF_FALLBACK, XF_FIFO, XF_DETACH, XF_COP_YIELD, XF_USB_FLUSH, XF_USB_PRIME, XF_OPEN, XF_COP_PUBLISH, XF_AUDIO_STALL
 };
 #define XF2_FAULT_TAG 0x5846e000u
 static volatile uint32_t g_xf2_open_at, g_xf2_opening;
@@ -35,8 +35,16 @@ static inline volatile uint32_t *xf2_fault_slot(void) {
 #define XF_XHNG (&XF2_WATCH_LIVE)[3]
 static volatile uint32_t g_xf2_usb_busy, g_xf2_tick, g_xhng_at;
 
+/* CPU only. The engine is valid through stock drain until session end.
+ * Reset even on same-engine track/seek restarts between IRQ samples. */
+static volatile uint8_t *volatile g_audio_engine;
+static volatile uint32_t g_audio_since;
+static void __attribute__((target("thumb"))) xf2_audio_watch(uint32_t now);
+
 static void xf2_watch_stop(void) {
     XF2_WATCH_LIVE=0;
+    g_audio_engine=0;
+    g_audio_since=0;
     XF_XHNG=0;
     XF_TIMER_SAMPLE=0;
 }
@@ -92,6 +100,7 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
         if(!XF_USB_POWER)g_xf2_usb_busy=0;
         else if(now-g_xf2_usb_at>XF2_STALL_US)xf2_trip(XF_USB);
     }
+    xf2_audio_watch(now);
     if(g_xf2_stock_loop) {
         uint8_t state=g_xf2_stock_loop[0x2994];
         if(state==1 || state==2)g_xf2_worker_at=now;

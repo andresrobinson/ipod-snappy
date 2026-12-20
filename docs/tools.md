@@ -2,7 +2,9 @@
 
 Use only a matching Snappy build on a trusted Linux host. Run from the repository root with Python assertions enabled. Install the dependencies from the [README](../README.md). Create `local/` before capturing. Keep logs, images and identity values private.
 
-Set `IPOD_SYSFS` to the root of your mounted sysfs and `IPOD_DEV_ROOT` to the device-node directory. Set only the needed target variable, `VIDEO_SERIAL`, `MINI_SERIAL` or `CLASSIC_SERIAL`, from your local inventory. These are required to identify the intended player. Use ordinary access to its SCSI generic node. Do not guess a node, override a failed identity check or run concurrent readers.
+For Video and Classic, set `IPOD_SYSFS` to the root of your mounted sysfs and `IPOD_DEV_ROOT` to the device-node directory. Set only the needed target variable, `VIDEO_SERIAL`, `MINI_SERIAL` or `CLASSIC_SERIAL`, from your local inventory. These are required to identify the intended player. Use ordinary access to its SCSI generic node. Do not guess a node, override a failed identity check or run concurrent readers.
+
+Mini tools default to `IPOD_SYSFS=/sys` and `IPOD_DEV_ROOT=/dev`. Override either for a different mount. When `MINI_SERIAL` is unset, the tools read one serial from the repository’s gitignored `local/mini/serial`, trimming surrounding whitespace. This path stays fixed if `MINI_STATE` changes. An explicitly empty variable disables the fallback. Missing or empty identity still blocks discovery.
 
 Stop sync and unmount the music filesystem before UI tests. Start at Main with no popup and the volume low. Take a ratings snapshot first. Confirm the actual display after each input. A timeout can mean a key already landed. Never send it again blindly.
 
@@ -60,4 +62,4 @@ State defaults to `local/mini`. The lead can reference the existing state in pla
 
 For each supervised run, check `python3 tools/mini/mini_xf2_arm.py status` and the screen. Start at unarmed idle Main without a pending request. Tools-only lacks XF2S. Run `python3 tools/mini/mini_xf2_hang_test.py KIND` once. Cases 1–4 cover IRQ mask, worker, decoder and USB. Case `0x12` requires the COP sleep path. For `0x16`, wait for the prompt after XHNG and start the reviewed native AAC track on the player. Check the screen before each key. Leave volume and settings alone.
 
-The host arms once, sends one XHNG, waits up to 60 seconds for disconnect and follows up to three new USB generations for 90 seconds. It calls the shared boot routine once per USB screen generation. Require hands-free recovery to ready unarmed idle Main and a matching cause. Only `--recovery-only` permits a cause warning on older builds. Stop on failure, preserve evidence and use [manual recovery](how-it-works.md#usb-and-recovery). Never count manual intervention as a pass.
+The host arms once, sends one XHNG, waits up to 60 seconds for disconnect and follows up to three new USB generations for 90 seconds. It calls the shared boot routine once per USB screen generation. Require hands-free recovery to ready unarmed idle Main and a matching cause. Audio stall cause `0x17` indicates a frozen PCM clock and fails the strict `0x16` match. Only `--recovery-only` permits a cause warning on older builds. Stop on failure, preserve evidence and use [manual recovery](how-it-works.md#usb-and-recovery). Never count manual intervention as a pass.

@@ -3,15 +3,17 @@
 Model loss of the SDRAM breadcrumb and retention of the stock IRAM reboot mailbox.
 No external loader, USB or player is involved.
 """
+from hashlib import sha256
 from pathlib import Path
 import struct
 import subprocess
+import sys
 
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM
 from unicorn.arm_const import (UC_CPU_ARM_TI925T, UC_ARM_REG_CPSR, UC_ARM_REG_LR,
-                               UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_SP)
+                               UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP)
 
-build = Path('build/mini/xf2')
+build = Path(sys.argv[1] if len(sys.argv) > 1 else 'build/mini/xf2')
 image = (build / 'image.osos.bin').read_bytes()
 symbols = subprocess.check_output(['arm-none-eabi-nm', build / 'gapless.elf'], text=True)
 sym = {name: int(addr, 16) for addr, _, name in map(str.split, symbols.splitlines())}
@@ -80,7 +82,12 @@ def wedge():
     call(sym['xf2_cop_publish'], stop)
     assert not read(watch + 16)
     put(cop, 1)
-    call(sym['xf2_cop_publish'], 0, limit=100)
+    # Dispatch through stock AAC's vtable and check that a real COP
+    # wedge prevents the ready store at 110938.
+    obj = read(0x1dc98)
+    before = read(obj + 8)
+    call(0x110778, 0, obj, 2, limit=150)
+    assert read(obj + 8) == before
     assert read(watch + 16) == start | 1 and cpu.reg_read(UC_ARM_REG_PC) != stop
     put(0x60000000, 0x55)
     put(sym['g_xf2_ui_at'], start)
@@ -88,6 +95,191 @@ def wedge():
     call(sym['xf2_supervise'] | 1, stop)
     put(timer, start + 1000000)
     call(sym['xf2_supervise'] | 1, 0xf74)
+
+
+def playback(legacy, controls=False):
+    """Model CPU AAC dispatch followed by a non-retiring stock output slot.
+
+    This is a sufficient trace, not a claim about which core ran on hardware.
+    Keep the real ready, PCM clock, START, drain loop, UI and IRQ instructions.
+    """
+    # Exercise both returns through the ARM/Thumb GetResource bridge.
+    put(0x71c04, 0xe8bd807c)  # stock pop {r2-r6,pc}
+    call(0x71c00, stop, 0x1234)
+    assert cpu.reg_read(UC_ARM_REG_R0) == 0x1234
+    # Use data outside the stock code range.
+    engine, queue, pool, slots, codec = range(0x510000, 0x560000, 0x10000)
+    cop = sym['g_xf2_cop'] | 0x10000000
+    dev = sym['g_dev_ctl']
+    start = 0xfff00000
+    put(timer, start - 50000)
+    put(0x60004000, 1)
+    put(0x60004020, 1)
+    put(0x60005000, 0x80000000)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    assert read(watch) == 1
+    put(timer, start)
+    put(0x60000000, 0x55)
+    cpu.mem_write(host, b'\x02')
+    cpu.mem_write(cmd, bytes(12) + b'\xf7BXHNG\x16' + bytes(16))
+    call(0xa7984, 0xa7988, 0, cmd)
+    assert read(watch + 12) == 22
+
+    # Suspend the producer at the decode body. Save its stack
+    # across calls to the other tasks. Supply the decoded PCM lengths below.
+    cpu.mem_write(sym['decode_body'], b'\x70\x47')  # Thumb bx lr
+    cpu.ctl_flush_tb()
+    call(0x10d39c, sym['decode_body'], engine, codec)
+    producer = cpu.context_save()
+    frame = bytes(cpu.mem_read(0xefff00, 256))
+    assert cpu.mem_read(sym['g_xf2_producing'], 1)[0]
+
+    # Stock 1dc04 installs this vtable. Use the no-transform branch in
+    # 110778 and the AAC overlay's actual Ready method, including its credit.
+    cpu.mem_write(0x40008000, image[0x338bb8:0x33d244])
+    obj = read(0x1dc98)
+    vt = read(0x1dc9c)
+    publish = vt + read(vt + 12)
+    ready = 0x2398c + read(0x2399c)
+    assert (publish, ready) == (0x110778, 0x40008578)
+    put(cop, 1)
+    put(codec + 0x2d14, 0)
+    put(obj + 8, 0)
+    for i in range(9):
+        call(publish, stop, obj, 2)
+        call(ready, stop, codec)
+        assert cpu.reg_read(UC_ARM_REG_R0) == 1 and read(obj + 8) == i + 1
+        assert not read(watch + 16)
+    assert read(cop + 8) == 9
+
+    # Stub OS mutexes, clock notification, timer queue and hardware endpoints.
+    # Run the decode wrapper with a returning body to isolate post-decode drain.
+    for addr in (0x112544, 0x114d3c, 0x11a280, 0xe44fc, 0xe5734, 0xf5078,
+                 0xf4668, 0x9a908, 0x7727c, 0x14ddc0):
+        put(addr, 0xe12fff1e)  # bx lr
+    cpu.ctl_flush_tb()
+    put(dev + 40, engine)
+    put(dev + 24, 123)
+    cpu.mem_write(engine, bytes(0x3000))
+    put(engine + 0x2e40, 44100)
+    put(engine + 0x2e80, queue)
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    put(pool + 0x1c, 3)
+    put(pool + 0x30, slots)
+    for i, samples in enumerate((1024, 1024, 864)):
+        put(slots + 16*i + 8, 9)
+        put(sym['g_xf2_busy'], 1)
+        put(sym['g_last_engine'], engine)
+        put(sym['g_xf2_bytes'], samples * 4)
+        call(0x151468, 0x151470, engine)
+    assert read(engine + 0x1954) == 3 and read(engine + 0x2e08) == 2912
+    call(sym['xf2_start_dma'] | 1, stop, engine, queue)
+    assert read(engine + 0x1940) == 1 and read(0x1038efe4) == 0x58465007
+    put(cop, 0)
+    cpu.mem_write(0xefff00, frame)
+    cpu.context_restore(producer)
+    cpu.emu_start(sym['decode_body'] | 1, 0x10d3a0, count=1000)
+    assert cpu.reg_read(UC_ARM_REG_PC) == 0x10d3a0
+    assert not cpu.mem_read(sym['g_xf2_producing'], 1)[0]
+    call(0x10d4b8, 0x10ddb8, engine)
+    cpu.emu_start(0x10ddb8, 0x10ddb4, count=2000)
+    assert cpu.reg_read(UC_ARM_REG_PC) == 0x10ddb4
+
+    def check_np():
+        cpu.mem_write(cmd, bytes(12) + b'\xf7S' + bytes(16))
+        call(0xa7984, 0xddef0, 0, cmd)
+        reply = cpu.reg_read(UC_ARM_REG_R1) & 0xfffffff
+        assert read(reply + 12) == 123 and read(reply + 16) == 66
+        cpu.mem_write(cmd, bytes(12) + b'\xf7BXF2S' + bytes(16))
+        call(0xa7984, 0xddef0, 0, cmd)
+        reply = cpu.reg_read(UC_ARM_REG_R1) & 0xfffffff
+        assert read(reply + 4) & 1 and read(reply + 44) & 0x8e == 14
+
+    elapsed = 0
+
+    def tick(count, trip=False, scrub=False):
+        nonlocal elapsed
+        for _ in range(count):
+            put(timer, start + elapsed)
+            put(cmd + 12, sym['g_host_timer'])
+            call(read(0x168da4), stop, cmd)
+            call(sym['hook_ui_receive'], stop, read(sym['g_host_timer'] + 36), cmd)
+            assert read(sym['g_xf2_ui_at']) == read(timer)
+            if scrub:
+                put(sym['g_host_overlay'], 0x0101)
+            call(0x1582e8, 0xf74 if trip else 0x1582ec)
+            elapsed += 50000
+
+    check_np()
+    tick(31)
+    check_np()
+    if legacy:
+        tick(1770)
+        check_np()
+        print('PASS baseline: UI alive, stage 7, 66 ms, no trip after 90 s')
+        return
+    if not controls:
+        tick(1, trip=True)
+        assert read(0x4001ff34) == 0x5846e017
+        reload_os(23)
+        print('PASS stage 7, 66 ms, IRQ -> REBT at 1.55 s across wrap, cause 23')
+        return
+
+    # Start each transition near expiry. Long inactive intervals must
+    # discard elapsed time, even if position and engine are unchanged.
+    for state in (1, 2, 3, 4):  # pause, stop, forward and reverse scan
+        call(0x14575c, stop, engine, state)
+        tick(80)
+        call(0x14575c, stop, engine, 0)
+        tick(30)
+    tick(80, scrub=True)
+    tick(30)
+    for message in (5, 12):
+        # Return a seek from the stock message receiver between two IRQs.
+        # The poll itself must invalidate the old deadline.
+        seek = slots + 128
+        cpu.reg_write(UC_ARM_REG_R2, seek)
+        call(sym['xf2_poll'] | 1, 0x4001b5b4, engine, codec)
+        assert read(sym['g_xf2_polling']) and read(sym['g_audio_since'])
+        cpu.mem_write(engine + 0x1314, bytes([message]))
+        cpu.reg_write(UC_ARM_REG_R0, 0)
+        cpu.emu_start(cpu.reg_read(UC_ARM_REG_LR), stop, count=1000)
+        assert cpu.reg_read(UC_ARM_REG_PC) == stop
+        assert read(seek) and not read(sym['g_audio_since'])
+        tick(80)
+        put(engine + 0x1940, 0)  # cancel clears START before reprime
+        put(sym['g_xf2_polling'], 0)
+        tick(80)
+        put(engine + 0x1940, 1)
+        tick(30)
+    put(dev + 24, 456)  # track changes without a position change
+    tick(30)
+    call(0x10cc4c, 0x10cc50, engine)
+    tick(40)
+    call(0x10d39c, 0x10d3a0, engine, codec)
+    tick(30)
+    for _ in range(5):
+        call(0x1204f8, stop, engine, 1024)
+        tick(30)
+    cpu.mem_write(host, b'\x00')
+    tick(80)
+    cpu.mem_write(host, b'\x02')
+    # Check wrap with live decoder/worker timestamps that could mask
+    # the stall if the audio deadline shared either task's heartbeat.
+    elapsed = 0
+    put(sym['g_xf2_active'], 1)
+    cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+    for _ in range(31):
+        put(sym['g_xf2_decode_at'], start + elapsed)
+        put(sym['g_xf2_worker_at'], start + elapsed)
+        tick(1)
+    print('PASS pause, stop, scans, scrub, seek, track change, progress and disarm')
+    tick(1, trip=True)
+    assert read(0x4001ff34) == 0x5846e017
+    reload_os(23)
+    print('PASS live worker and decoder timestamps cannot hide a stall')
 
 
 for chip, slot in [(0x30, 0x40017f34), (0x32, 0x4001ff34)]:
@@ -115,3 +307,9 @@ for chip, slot in [(0x30, 0x40017f34), (0x32, 0x4001ff34)]:
         assert not read(slot)
         reload_os(0)
     print(f'PASS chip {chip:#x}, REBT, simulated reload, XF2S and COP deadline')
+
+baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
+    'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
+playback(baseline)
+if not baseline:
+    playback(False, controls=True)

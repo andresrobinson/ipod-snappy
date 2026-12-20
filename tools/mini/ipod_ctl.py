@@ -11,6 +11,8 @@ Commands:
 """
 import argparse, ctypes, fcntl, glob, os, struct, subprocess, sys, time
 
+from pathlib import Path
+
 from device_guards import GuardFailure, require_scrub
 
 # Static stock View identity plus stock scrub-arm byte; legacy replies fail closed.
@@ -54,8 +56,17 @@ class SgIoHdr(ctypes.Structure):
         ('info', ctypes.c_uint),
     ]
 
-MINI_SERIAL = os.getenv('MINI_SERIAL')
 
+def mini_serial(path):
+    if 'MINI_SERIAL' in os.environ:
+        return os.environ['MINI_SERIAL']
+    try:
+        return path.read_text().strip()
+    except FileNotFoundError:
+        return None
+
+
+MINI_SERIAL = mini_serial(Path(__file__).resolve().parents[2] / 'local/mini/serial')
 
 
 class AmbiguousMini(RuntimeError):
@@ -65,7 +76,7 @@ class AmbiguousMini(RuntimeError):
 def find_mini_usb_dir():
     if not MINI_SERIAL:
         raise RuntimeError("Set MINI_SERIAL")
-    USB_ROOT = os.path.join(os.environ["IPOD_SYSFS"], "bus/usb/devices")
+    USB_ROOT = os.path.join(os.getenv("IPOD_SYSFS", "/sys"), "bus/usb/devices")
     matches = []
     for d in glob.glob(USB_ROOT + '/*'):
         try:
@@ -90,7 +101,7 @@ def mini_node(kind):
         raise AmbiguousMini(f'Multiple Mini nodes for {kind}')
     if not nodes or not os.path.realpath(nodes[0]).startswith(os.path.realpath(usb) + '/'):
         raise RuntimeError(f'Missing Mini node for {kind}')
-    return os.path.join(os.environ['IPOD_DEV_ROOT'], os.path.basename(nodes[0]))
+    return os.path.join(os.getenv('IPOD_DEV_ROOT', '/dev'), os.path.basename(nodes[0]))
 
 
 def find_mini_sg():

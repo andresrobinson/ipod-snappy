@@ -63,15 +63,15 @@ The database parser at `0x0B0470` reads a track header but the decoder sees a vi
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x0B0470` | `EBFE3C13` → `EB0A4445`<br>XF2 `EB0A5D5D` | BL `0x34158C` · `gapless.c:hook_mhit_parsed`<br>XF2 BL `0x3479EC` |
-| `0x0B2104` | `EBFFD20C` → `EB0A3D75`<br>XF2 `EB0A568F` | BL `0x3416E0` · `gapless.c:hook_location_parsed`<br>XF2 BL `0x347B48` |
-| `0x0D4BF0` | `EBFDC462` → `EB09B2EC`<br>XF2 `EB09CC06` | BL `0x3417A8` · `gapless.c:hook_mfil_queue`<br>XF2 BL `0x347C10` |
-| `0x10CD14` | `EB00E6B6` → `EB08E46D`<br>XF2 `EB08EC1D` | BL `0x345ED0` · `gapless.c:hook_set_vol`<br>XF2 BL `0x347D90` |
-| `0x10CF00` | `EBFFF421` → `EB08E404`<br>XF2 `EB08EBB4` | BL `0x345F18` · `gapless.c:hook_dma_reset`<br>XF2 BL `0x347DD8` |
-| `0x10D304` | `EB00DA5D` → `EB08E316`<br>XF2 `EB08EAC6` | BL `0x345F64` · `gapless.c:hook_pcmq_reinit`<br>XF2 BL `0x347E24` |
-| `0x10D39C` | `EBFC4E21` → `EB08E346`<br>XF2 `EB08F3A9` | BL `0x3460BC` · `gapless.c:hook_decode_loop`<br>XF2 BL `0x34A248` |
-| `0x10D4B8` | `EB000234` → `EB08E2D8`<br>XF2 `EB08EA92` | BL `0x346020` · `gapless.c:hook_eof_drain`<br>XF2 BL `0x347F08` |
-| `0x10D4C0` | `EB000206` → `EB08E2E5`<br>XF2 `EB08F514` | BL `0x34605C` · `gapless.c:hook_eof_stop`<br>XF2 BL `0x34A918` |
+| `0x0B0470` | `EBFE3C13` → `EB0A4445`<br>XF2 `EB0A5CFB` | BL `0x34158C` · `gapless.c:hook_mhit_parsed`<br>XF2 BL `0x347864` |
+| `0x0B2104` | `EBFFD20C` → `EB0A3D75`<br>XF2 `EB0A562D` | BL `0x3416E0` · `gapless.c:hook_location_parsed`<br>XF2 BL `0x3479C0` |
+| `0x0D4BF0` | `EBFDC462` → `EB09B2EC`<br>XF2 `EB09CBA4` | BL `0x3417A8` · `gapless.c:hook_mfil_queue`<br>XF2 BL `0x347A88` |
+| `0x10CD14` | `EB00E6B6` → `EB08E46D`<br>XF2 `EB08EBBB` | BL `0x345ED0` · `gapless.c:hook_set_vol`<br>XF2 BL `0x347C08` |
+| `0x10CF00` | `EBFFF421` → `EB08E404`<br>XF2 `EB08EB52` | BL `0x345F18` · `gapless.c:hook_dma_reset`<br>XF2 BL `0x347C50` |
+| `0x10D304` | `EB00DA5D` → `EB08E316`<br>XF2 `EB08EA64` | BL `0x345F64` · `gapless.c:hook_pcmq_reinit`<br>XF2 BL `0x347C9C` |
+| `0x10D39C` | `EBFC4E21` → `EB08E346`<br>XF2 `EB08F345` | BL `0x3460BC` · `gapless.c:hook_decode_loop`<br>XF2 BL `0x34A0B8` |
+| `0x10D4B8` | `EB000234` → `EB08E2D8`<br>XF2 `EB08EA30` | BL `0x346020` · `gapless.c:hook_eof_drain`<br>XF2 BL `0x347D80` |
+| `0x10D4C0` | `EB000206` → `EB08E2E5`<br>XF2 `EB08F4B8` | BL `0x34605C` · `gapless.c:hook_eof_stop`<br>XF2 BL `0x34A7A8` |
 | `0x10D4C4` | `E59600BC` → `E1A00000` | `apply_patch.py:main` |
 | `0x10D4C8` | `E28FE00C` → `E1A00000` | `apply_patch.py:main` |
 | `0x10D4CC` | `E5901000` → `E1A00000` | `apply_patch.py:main` |
@@ -84,15 +84,15 @@ The database parser at `0x0B0470` reads a track header but the decoder sees a vi
 | `0x10D4E8` | `E5912008` → `E1A00000` | `apply_patch.py:main` |
 | `0x10D4EC` | `E0821001` → `E1A00000` | `apply_patch.py:main` |
 | `0x10D4F0` | `E1A0F001` → `E1A00000` | `apply_patch.py:main` |
-| `0x10D548` | `EBFFC1F1` → `EB08E199`<br>XF2 `EB08F453` | BL `0x345BB4` · `gapless.c:hook_pre_advance`<br>XF2 BL `0x34A69C` |
-| `0x10DBC8` | `EA00004E` → `EA08E088`<br>XF2 `EA08E859` | B `0x345DF0` · `gapless.c:hook_10dd08`<br>XF2 B `0x347D34` |
-| `0x10DC68` | `0A000026` → `0A08E060`<br>XF2 `0A08E831` | B `0x345DF0` · `gapless.c:hook_10dd08`<br>XF2 B `0x347D34` |
-| `0x10DCB8` | `EA000012` → `EA08E04C`<br>XF2 `EA08E81D` | B `0x345DF0` · `gapless.c:hook_10dd08`<br>XF2 B `0x347D34` |
-| `0x10DCDC` | `EA000009` → `EA08E043`<br>XF2 `EA08E814` | B `0x345DF0` · `gapless.c:hook_10dd08`<br>XF2 B `0x347D34` |
-| `0x11AEF8` | `EB0023B2` → `EB08ABD3`<br>XF2 `EB08B164` | BL `0x345E4C` · `gapless.c:hook_dma_is_stopped`<br>XF2 BL `0x347490` |
+| `0x10D548` | `EBFFC1F1` → `EB08E199`<br>XF2 `EB08F3F5` | BL `0x345BB4` · `gapless.c:hook_pre_advance`<br>XF2 BL `0x34A524` |
+| `0x10DBC8` | `EA00004E` → `EA08E088`<br>XF2 `EA08E7F7` | B `0x345DF0` · `gapless.c:hook_10dd08`<br>XF2 B `0x347BAC` |
+| `0x10DC68` | `0A000026` → `0A08E060`<br>XF2 `0A08E7CF` | B `0x345DF0` · `gapless.c:hook_10dd08`<br>XF2 B `0x347BAC` |
+| `0x10DCB8` | `EA000012` → `EA08E04C`<br>XF2 `EA08E7BB` | B `0x345DF0` · `gapless.c:hook_10dd08`<br>XF2 B `0x347BAC` |
+| `0x10DCDC` | `EA000009` → `EA08E043`<br>XF2 `EA08E7B2` | B `0x345DF0` · `gapless.c:hook_10dd08`<br>XF2 B `0x347BAC` |
+| `0x11AEF8` | `EB0023B2` → `EB08ABD3`<br>XF2 `EB08B0FF` | BL `0x345E4C` · `gapless.c:hook_dma_is_stopped`<br>XF2 BL `0x3472FC` |
 | `0x141738` | `E3500008` → `E3500020` | `apply_patch.py:main` |
 | `0x14173C` | `83A00008` → `83A00020` | `apply_patch.py:main` |
-| `0x32DB18` | `0010DD08` → `00345DF0`<br>XF2 `00347D34` | ptr `0x345DF0` · `gapless.c:hook_10dd08`<br>XF2 ptr `0x347D34` |
+| `0x32DB18` | `0010DD08` → `00345DF0`<br>XF2 `00347BAC` | ptr `0x345DF0` · `gapless.c:hook_10dd08`<br>XF2 ptr `0x347BAC` |
 
 </details>
 
@@ -124,13 +124,13 @@ Call the original lookup first. After boot, substitute view `0x2633` for About a
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x049298` | `EB009900` → `EB0BE356`<br>XF2 `EB0BED45` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x3447B4` |
-| `0x061920` | `EB00375E` → `EB0B81B4`<br>XF2 `EB0B8BA3` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x3447B4` |
-| `0x061AE0` | `EB0036EE` → `EB0B8144`<br>XF2 `EB0B8B33` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x3447B4` |
-| `0x06862C` | `EB001C1B` → `EB0B6671`<br>XF2 `EB0B7060` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x3447B4` |
-| `0x0DC1E8` | `EBFE4D2C` → `EB099782`<br>XF2 `EB09A171` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x3447B4` |
-| `0x0DC2D8` | `EBFE4CF0` → `EB099746`<br>XF2 `EB09A135` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x3447B4` |
-| `0x0DC3E4` | `EBFE4CAD` → `EB099703`<br>XF2 `EB09A0F2` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x3447B4` |
+| `0x049298` | `EB009900` → `EB0BE356`<br>XF2 `EB0BEE2A` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x344B48` |
+| `0x061920` | `EB00375E` → `EB0B81B4`<br>XF2 `EB0B8C88` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x344B48` |
+| `0x061AE0` | `EB0036EE` → `EB0B8144`<br>XF2 `EB0B8C18` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x344B48` |
+| `0x06862C` | `EB001C1B` → `EB0B6671`<br>XF2 `EB0B7145` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x344B48` |
+| `0x0DC1E8` | `EBFE4D2C` → `EB099782`<br>XF2 `EB09A256` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x344B48` |
+| `0x0DC2D8` | `EBFE4CF0` → `EB099746`<br>XF2 `EB09A21A` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x344B48` |
+| `0x0DC3E4` | `EBFE4CAD` → `EB099703`<br>XF2 `EB09A1D7` | BL `0x341FF8` · `gapless.c:hook_get_view_res`<br>XF2 BL `0x344B48` |
 
 ### Settings / defaults
 
@@ -162,10 +162,10 @@ Move the metadata top to 16. Reduce the lower panel to 29 pixels. Place three 15
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x059548` | `EB01C8E2` → `EB0BA222`<br>XF2 `EB0BAC0F` | BL `0x341DD8` · `gapless.c:hook_np_scroll_reset`<br>XF2 BL `0x34458C` |
-| `0x07CB10` | `EB013B70` → `EB0B14EA`<br>XF2 `EB0B1ED8` | BL `0x341EC0` · `gapless.c:hook_np_scroll_tick`<br>XF2 BL `0x344678` |
-| `0x0C8450` | `000BD464` → `003420B4`<br>XF2 `00344870` | ptr `0x3420B4` · `gapless.c:hook_lcd_blit`<br>XF2 ptr `0x344870` |
-| `0x0C92E0` | `EB00097C` → `EB09E2BC`<br>XF2 `EB09ECA9` | BL `0x341DD8` · `gapless.c:hook_np_scroll_reset`<br>XF2 BL `0x34458C` |
+| `0x059548` | `EB01C8E2` → `EB0BA222`<br>XF2 `EB0BACF4` | BL `0x341DD8` · `gapless.c:hook_np_scroll_reset`<br>XF2 BL `0x344920` |
+| `0x07CB10` | `EB013B70` → `EB0B14EA`<br>XF2 `EB0B1FBD` | BL `0x341EC0` · `gapless.c:hook_np_scroll_tick`<br>XF2 BL `0x344A0C` |
+| `0x0C8450` | `000BD464` → `003420B4`<br>XF2 `00344C04` | ptr `0x3420B4` · `gapless.c:hook_lcd_blit`<br>XF2 ptr `0x344C04` |
+| `0x0C92E0` | `EB00097C` → `EB09E2BC`<br>XF2 `EB09ED8E` | BL `0x341DD8` · `gapless.c:hook_np_scroll_reset`<br>XF2 BL `0x344920` |
 | `0x1AEB9C` | `0000000F` → `00000003` | `apply_patch.py:main` |
 | `0x1AEC50` | `0000000D` → `00000001` | `apply_patch.py:main` |
 | `0x1AECFC` | `0000000D` → `00000001` | `apply_patch.py:main` |
@@ -203,17 +203,17 @@ Specialize the timer for Select. Post the hold and swallow its matching release.
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x02633C` | `00056D48` → `0031C6C4`<br>XF2 `0031EDC8` | relative `0x3429DC` · `gapless.c:hook_nowplaying_event`<br>XF2 relative `0x3450E0` |
-| `0x03C858` | `EB021DA5` → `EB0C16C6`<br>XF2 `EB0C20D4` | BL `0x342378` · `gapless.c:hook_rating_commit`<br>XF2 BL `0x344BB0` |
-| `0x071C00` | `E92D407C` → `EA0B44CC`<br>XF2 `EA0B4E8D` | B `0x342F38` · `gapless.c:hook_get_resource`<br>XF2 B `0x34563C` |
-| `0x07EEE4` | `EA011572` → `EA0B0EF4`<br>XF2 `EA0B18B5` | B `0x342ABC` · `gapless.c:hook_bind_menu`<br>XF2 B `0x3451C0` |
-| `0x08C678` | `EB002D46` → `EB0ADB9A`<br>XF2 `EB0AE55B` | BL `0x3434E8` · `gapless.c:hook_run_tcmd`<br>XF2 BL `0x345BEC` |
-| `0x09026C` | `E1A0F00C` → `EA0ACAD1`<br>XF2 `EA0AD492` | B `0x342DB8` · `gapless.c:hook_vm_native_call`<br>XF2 B `0x3454BC` |
-| `0x0902B4` | `E1A0F00C` → `EA0ACABF`<br>XF2 `EA0AD480` | B `0x342DB8` · `gapless.c:hook_vm_native_call`<br>XF2 B `0x3454BC` |
-| `0x091E2C` | `EB00501C` → `EB0AC199`<br>XF2 `EB0ACBA7` | BL `0x342498` · `gapless.c:hook_hold_post_event`<br>XF2 BL `0x344CD0` |
-| `0x0A8E28` | `EBFFF427` → `EB0A65C4`<br>XF2 `EB0A6FD2` | BL `0x342540` · `gapless.c:hook_hw_key`<br>XF2 BL `0x344D78` |
-| `0x0A8EBC` | `EBFFC683` → `EB0A66B7`<br>XF2 `EB0A7078` | BL `0x3429A0` · `gapless.c:hook_hold_timer_start`<br>XF2 BL `0x3450A4` |
-| `0x168D8C` | `00091D70` → `003425E8`<br>XF2 `00344E20` | ptr `0x3425E8` · `gapless.c:hook_ui_hold_event`<br>XF2 ptr `0x344E20` |
+| `0x02633C` | `00056D48` → `0031C6C4`<br>XF2 `0031F15C` | relative `0x3429DC` · `gapless.c:hook_nowplaying_event`<br>XF2 relative `0x345474` |
+| `0x03C858` | `EB021DA5` → `EB0C16C6`<br>XF2 `EB0C21B9` | BL `0x342378` · `gapless.c:hook_rating_commit`<br>XF2 BL `0x344F44` |
+| `0x071C00` | `E92D407C` → `EA0B44CC`<br>XF2 `EA0B4F72` | B `0x342F38` · `gapless.c:hook_get_resource`<br>XF2 B `0x3459D0` |
+| `0x07EEE4` | `EA011572` → `EA0B0EF4`<br>XF2 `EA0B199A` | B `0x342ABC` · `gapless.c:hook_bind_menu`<br>XF2 B `0x345554` |
+| `0x08C678` | `EB002D46` → `EB0ADB9A`<br>XF2 `EB0AE4EA` | BL `0x3434E8` · `gapless.c:hook_run_tcmd`<br>XF2 BL `0x345A28` |
+| `0x09026C` | `E1A0F00C` → `EA0ACAD1`<br>XF2 `EA0AD577` | B `0x342DB8` · `gapless.c:hook_vm_native_call`<br>XF2 B `0x345850` |
+| `0x0902B4` | `E1A0F00C` → `EA0ACABF`<br>XF2 `EA0AD565` | B `0x342DB8` · `gapless.c:hook_vm_native_call`<br>XF2 B `0x345850` |
+| `0x091E2C` | `EB00501C` → `EB0AC199`<br>XF2 `EB0ACC8C` | BL `0x342498` · `gapless.c:hook_hold_post_event`<br>XF2 BL `0x345064` |
+| `0x0A8E28` | `EBFFF427` → `EB0A65C4`<br>XF2 `EB0A70B7` | BL `0x342540` · `gapless.c:hook_hw_key`<br>XF2 BL `0x34510C` |
+| `0x0A8EBC` | `EBFFC683` → `EB0A66B7`<br>XF2 `EB0A715D` | BL `0x3429A0` · `gapless.c:hook_hold_timer_start`<br>XF2 BL `0x345438` |
+| `0x168D8C` | `00091D70` → `003425E8`<br>XF2 `003451B4` | ptr `0x3425E8` · `gapless.c:hook_ui_hold_event`<br>XF2 ptr `0x3451B4` |
 
 ### Settings / defaults
 
@@ -243,29 +243,29 @@ Capture metadata type 22 and fall back to track artist. Share the effective arti
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x048DC8` | `EB012B2A` → `EB0BEE4D`<br>XF2 `EB0BF5DC` | BL `0x344704` · `gapless.c:hook_browse_begin`<br>XF2 BL `0x346540` |
-| `0x048E48` | `E1A0F00A` → `EB0BEF8D`<br>XF2 `EB0BF71C` | BL `0x344C84` · `gapless.c:hook_browse_get_str`<br>XF2 BL `0x346AC0` |
-| `0x048E78` | `EBFFDF97` → `EB0BEF83`<br>XF2 `EB0BF712` | BL `0x344C8C` · `gapless.c:hook_browse_adj_cmp`<br>XF2 BL `0x346AC8` |
-| `0x048F58` | `EB023C84` → `EB0BF1E6`<br>XF2 `EB0BF8A4` | BL `0x3456F8` · `gapless.c:hook_browse_end`<br>XF2 BL `0x3471F0` |
-| `0x04C654` | `EBFFD1A0` → `EB0BE46B`<br>XF2 `EB0BEB29` | BL `0x345808` · `gapless.c:hook_utf16_cmp_ci`<br>XF2 BL `0x347300` |
-| `0x04C688` | `EB00A126` → `EB0BD0E4`<br>XF2 `EB0BDCAE` | BL `0x340A20` · `gapless.c:hook_tr_get_eff_artist`<br>XF2 BL `0x343948` |
-| `0x04C6A8` | `EBFFD18B` → `EB0BE456`<br>XF2 `EB0BEB14` | BL `0x345808` · `gapless.c:hook_utf16_cmp_ci`<br>XF2 BL `0x347300` |
-| `0x04C6FC` | `EBFFD176` → `EB0BE441`<br>XF2 `EB0BEAFF` | BL `0x345808` · `gapless.c:hook_utf16_cmp_ci`<br>XF2 BL `0x347300` |
-| `0x04C750` | `EBFFD161` → `EB0BE42C`<br>XF2 `EB0BEAEA` | BL `0x345808` · `gapless.c:hook_utf16_cmp_ci`<br>XF2 BL `0x347300` |
-| `0x04C7C8` | `EBFFD143` → `EB0BE40E`<br>XF2 `EB0BEACC` | BL `0x345808` · `gapless.c:hook_utf16_cmp_ci`<br>XF2 BL `0x347300` |
-| `0x06C408` | `EBFFFD04` → `EB0B64C1`<br>XF2 `EB0B6B7F` | BL `0x345714` · `gapless.c:hook_get_artist_at_index`<br>XF2 BL `0x34720C` |
-| `0x06D308` | `EBFFFFF8` → `EB0B5600`<br>XF2 `EB0B5FC1` | BL `0x342B10` · `gapless.c:hook_get_menu_mask`<br>XF2 BL `0x345214` |
-| `0x06D314` | `EBFFED45` → `EB0B5636`<br>XF2 `EB0B5FF7` | BL `0x342BF4` · `gapless.c:hook_get_menu_bit`<br>XF2 BL `0x3452F8` |
-| `0x06FF24` | `CA000073` → `CA0B4BAD`<br>XF2 `CA0B556E` | B `0x342DE0` · `gapless.c:hook_setting_val_ext`<br>XF2 B `0x3454E4` |
-| `0x086128` | `EBFF95BC` → `EB0AFD79`<br>XF2 `EB0B0437` | BL `0x345714` · `gapless.c:hook_get_artist_at_index`<br>XF2 BL `0x34720C` |
-| `0x0B0750` | `EBFE3B5B` → `EB0A4115`<br>XF2 `EB0A5C91` | BL `0x340BAC` · `gapless.c:hook_mhod_hdr`<br>XF2 BL `0x34799C` |
-| `0x0B0A30` | `EBFE0245` → `EB0A4097`<br>XF2 `EB0A4CC8` | BL `0x340C94` · `gapless.c:hook_mhod_skip`<br>XF2 BL `0x343D58` |
-| `0x0B2164` | `EBFE65DB` → `EB0A3AA4`<br>XF2 `EB0A46D5` | BL `0x340BFC` · `gapless.c:hook_mhod_str_read`<br>XF2 BL `0x343CC0` |
-| `0x0BEAD0` | `EBFEB352` → `EB0A1B0F`<br>XF2 `EB0A21CD` | BL `0x345714` · `gapless.c:hook_get_artist_at_index`<br>XF2 BL `0x34720C` |
-| `0x0C4388` | `EBFEA3D8` → `EB09F9E0`<br>XF2 `EB0A03A1` | BL `0x342B10` · `gapless.c:hook_get_menu_mask`<br>XF2 BL `0x345214` |
-| `0x0C4394` | `EBFE9125` → `EB09FA16`<br>XF2 `EB0A03D7` | BL `0x342BF4` · `gapless.c:hook_get_menu_bit`<br>XF2 BL `0x3452F8` |
-| `0x0C43AC` | `EAFFFFE9` → `EA09F9F6`<br>XF2 `EA0A03B7` | B `0x342B8C` · `gapless.c:hook_set_menu_mask`<br>XF2 B `0x345290` |
-| `0x0C5260` | `CA000051` → `CA09F709`<br>XF2 `CA0A00CA` | B `0x342E8C` · `gapless.c:hook_setting_click_ext`<br>XF2 B `0x345590` |
+| `0x048DC8` | `EB012B2A` → `EB0BEE4D`<br>XF2 `EB0BF56B` | BL `0x344704` · `gapless.c:hook_browse_begin`<br>XF2 BL `0x34637C` |
+| `0x048E48` | `E1A0F00A` → `EB0BEF8D`<br>XF2 `EB0BF6AB` | BL `0x344C84` · `gapless.c:hook_browse_get_str`<br>XF2 BL `0x3468FC` |
+| `0x048E78` | `EBFFDF97` → `EB0BEF83`<br>XF2 `EB0BF6A1` | BL `0x344C8C` · `gapless.c:hook_browse_adj_cmp`<br>XF2 BL `0x346904` |
+| `0x048F58` | `EB023C84` → `EB0BF1E6`<br>XF2 `EB0BF83F` | BL `0x3456F8` · `gapless.c:hook_browse_end`<br>XF2 BL `0x34705C` |
+| `0x04C654` | `EBFFD1A0` → `EB0BE46B`<br>XF2 `EB0BEAC4` | BL `0x345808` · `gapless.c:hook_utf16_cmp_ci`<br>XF2 BL `0x34716C` |
+| `0x04C688` | `EB00A126` → `EB0BD0E4`<br>XF2 `EB0BDD90` | BL `0x340A20` · `gapless.c:hook_tr_get_eff_artist`<br>XF2 BL `0x343CD0` |
+| `0x04C6A8` | `EBFFD18B` → `EB0BE456`<br>XF2 `EB0BEAAF` | BL `0x345808` · `gapless.c:hook_utf16_cmp_ci`<br>XF2 BL `0x34716C` |
+| `0x04C6FC` | `EBFFD176` → `EB0BE441`<br>XF2 `EB0BEA9A` | BL `0x345808` · `gapless.c:hook_utf16_cmp_ci`<br>XF2 BL `0x34716C` |
+| `0x04C750` | `EBFFD161` → `EB0BE42C`<br>XF2 `EB0BEA85` | BL `0x345808` · `gapless.c:hook_utf16_cmp_ci`<br>XF2 BL `0x34716C` |
+| `0x04C7C8` | `EBFFD143` → `EB0BE40E`<br>XF2 `EB0BEA67` | BL `0x345808` · `gapless.c:hook_utf16_cmp_ci`<br>XF2 BL `0x34716C` |
+| `0x06C408` | `EBFFFD04` → `EB0B64C1`<br>XF2 `EB0B6B1A` | BL `0x345714` · `gapless.c:hook_get_artist_at_index`<br>XF2 BL `0x347078` |
+| `0x06D308` | `EBFFFFF8` → `EB0B5600`<br>XF2 `EB0B60A6` | BL `0x342B10` · `gapless.c:hook_get_menu_mask`<br>XF2 BL `0x3455A8` |
+| `0x06D314` | `EBFFED45` → `EB0B5636`<br>XF2 `EB0B60DC` | BL `0x342BF4` · `gapless.c:hook_get_menu_bit`<br>XF2 BL `0x34568C` |
+| `0x06FF24` | `CA000073` → `CA0B4BAD`<br>XF2 `CA0B5653` | B `0x342DE0` · `gapless.c:hook_setting_val_ext`<br>XF2 B `0x345878` |
+| `0x086128` | `EBFF95BC` → `EB0AFD79`<br>XF2 `EB0B03D2` | BL `0x345714` · `gapless.c:hook_get_artist_at_index`<br>XF2 BL `0x347078` |
+| `0x0B0750` | `EBFE3B5B` → `EB0A4115`<br>XF2 `EB0A5C2F` | BL `0x340BAC` · `gapless.c:hook_mhod_hdr`<br>XF2 BL `0x347814` |
+| `0x0B0A30` | `EBFE0245` → `EB0A4097`<br>XF2 `EB0A4DAD` | BL `0x340C94` · `gapless.c:hook_mhod_skip`<br>XF2 BL `0x3440EC` |
+| `0x0B2164` | `EBFE65DB` → `EB0A3AA4`<br>XF2 `EB0A47BA` | BL `0x340BFC` · `gapless.c:hook_mhod_str_read`<br>XF2 BL `0x344054` |
+| `0x0BEAD0` | `EBFEB352` → `EB0A1B0F`<br>XF2 `EB0A2168` | BL `0x345714` · `gapless.c:hook_get_artist_at_index`<br>XF2 BL `0x347078` |
+| `0x0C4388` | `EBFEA3D8` → `EB09F9E0`<br>XF2 `EB0A0486` | BL `0x342B10` · `gapless.c:hook_get_menu_mask`<br>XF2 BL `0x3455A8` |
+| `0x0C4394` | `EBFE9125` → `EB09FA16`<br>XF2 `EB0A04BC` | BL `0x342BF4` · `gapless.c:hook_get_menu_bit`<br>XF2 BL `0x34568C` |
+| `0x0C43AC` | `EAFFFFE9` → `EA09F9F6`<br>XF2 `EA0A049C` | B `0x342B8C` · `gapless.c:hook_set_menu_mask`<br>XF2 B `0x345624` |
+| `0x0C5260` | `CA000051` → `CA09F709`<br>XF2 `CA0A01AF` | B `0x342E8C` · `gapless.c:hook_setting_click_ext`<br>XF2 B `0x345924` |
 
 ### Settings / defaults
 
@@ -327,14 +327,14 @@ Filter on rating 100 at all six callers. Keep the filtered queue distinct. The s
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x046450` | `EB001865` → `EB0BFD0D`<br>XF2 `EB0C03CB` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x347384` |
-| `0x047A50` | `EB0012E5` → `EB0BF78D`<br>XF2 `EB0BFE4B` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x347384` |
-| `0x0482E0` | `EB0010C1` → `EB0BF569`<br>XF2 `EB0BFC27` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x347384` |
-| `0x048E2C` | `EB000DEE` → `EB0BF296`<br>XF2 `EB0BF954` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x347384` |
-| `0x04A7B8` | `EB00078B` → `EB0BEC33`<br>XF2 `EB0BF2F1` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x347384` |
-| `0x04C4B0` | `EB00004D` → `EB0BE4F5`<br>XF2 `EB0BEBB3` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x347384` |
-| `0x0BFEF8` | `EBFEB247` → `EB0A0D65`<br>XF2 `EB0A1726` | BL `0x343494` · `gapless.c:hook_is_same_queue`<br>XF2 BL `0x345B98` |
-| `0x0BFF98` | `EBFEB21F` → `EB0A0D3D`<br>XF2 `EB0A16FE` | BL `0x343494` · `gapless.c:hook_is_same_queue`<br>XF2 BL `0x345B98` |
+| `0x046450` | `EB001865` → `EB0BFD0D`<br>XF2 `EB0C0366` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x3471F0` |
+| `0x047A50` | `EB0012E5` → `EB0BF78D`<br>XF2 `EB0BFDE6` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x3471F0` |
+| `0x0482E0` | `EB0010C1` → `EB0BF569`<br>XF2 `EB0BFBC2` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x3471F0` |
+| `0x048E2C` | `EB000DEE` → `EB0BF296`<br>XF2 `EB0BF8EF` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x3471F0` |
+| `0x04A7B8` | `EB00078B` → `EB0BEC33`<br>XF2 `EB0BF28C` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x3471F0` |
+| `0x04C4B0` | `EB00004D` → `EB0BE4F5`<br>XF2 `EB0BEB4E` | BL `0x34588C` · `gapless.c:hook_filter_track`<br>XF2 BL `0x3471F0` |
+| `0x0BFEF8` | `EBFEB247` → `EB0A0D65`<br>XF2 `EB0A16B5` | BL `0x343494` · `gapless.c:hook_is_same_queue`<br>XF2 BL `0x3459D4` |
+| `0x0BFF98` | `EBFEB21F` → `EB0A0D3D`<br>XF2 `EB0A168D` | BL `0x343494` · `gapless.c:hook_is_same_queue`<br>XF2 BL `0x3459D4` |
 
 ### Settings / defaults
 
@@ -418,7 +418,7 @@ Use duration-weighted album power for album order. Keep track gain for mixed pla
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x0A3ECC` | `EB00C5F9` → `EB0A74EE`<br>XF2 `EB0A8095` | BL `0x34128C` · `gapless.c:hook_set_soundcheck`<br>XF2 BL `0x344128` |
+| `0x0A3ECC` | `EB00C5F9` → `EB0A74EE`<br>XF2 `EB0A817A` | BL `0x34128C` · `gapless.c:hook_set_soundcheck`<br>XF2 BL `0x3444BC` |
 
 ### Settings / defaults
 
@@ -448,7 +448,7 @@ Evaluate the next item. Skip continuous album joins. Allocate up to 384,000 byte
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x0A3E9C` | `EB00C5ED` → `EB0A75B8`<br>XF2 `EB0A816C` | BL `0x341584` · `gapless.c:hook_xfade_track_start`<br>XF2 BL `0x344454` |
+| `0x0A3E9C` | `EB00C5ED` → `EB0A75B8`<br>XF2 `EB0A8251` | BL `0x341584` · `gapless.c:hook_xfade_track_start`<br>XF2 BL `0x3447E8` |
 
 ### Settings / defaults
 
@@ -504,7 +504,7 @@ Cap the interval at 15 ms and duration at 60 ms. The Now Playing LCD hook at `0x
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x0D5ACC` | `EBFFFFA1` → `EB09B09D`<br>XF2 `EB09BA82` | BL `0x341D48` · `gapless.c:hook_slide_to_view`<br>XF2 BL `0x3444DC` |
+| `0x0D5ACC` | `EBFFFFA1` → `EB09B09D`<br>XF2 `EB09BB67` | BL `0x341D48` · `gapless.c:hook_slide_to_view`<br>XF2 BL `0x344870` |
 
 ### Settings / defaults
 
@@ -534,14 +534,14 @@ Initialize state before forwarding task creation. Intercept vendor requests. Sha
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x0887C4` | `EB004057` → `EB0AE54B`<br>XF2 `EB0AFDDE` | BL `0x341CF8` · `gapless.c:hook_boot_init`<br>XF2 BL `0x347F44` |
-| `0x0A7984` | `EB01AD44` → `EB0A67C6`<br>XF2 `EB0A8468` | BL `0x3418A4` · `gapless.c:hook_scsi_exec`<br>XF2 BL `0x348B2C` |
-| `0x110330` | `E590204C` → `EA08DC1A`<br>XF2 `EA08DC8C` | B `0x3473A0` · `gapless.c:hook_usb_bus_reset_flush`<br>XF2 B `0x347568` |
+| `0x0887C4` | `EB004057` → `EB0AE54B`<br>XF2 `EB0AFD7C` | BL `0x341CF8` · `gapless.c:hook_boot_init`<br>XF2 BL `0x347DBC` |
+| `0x0A7984` | `EB01AD44` → `EB0A67C6`<br>XF2 `EB0A8409` | BL `0x3418A4` · `gapless.c:hook_scsi_exec`<br>XF2 BL `0x3489B0` |
+| `0x110330` | `E590204C` → `EA08DC1A`<br>XF2 `EA08DC27` | B `0x3473A0` · `gapless.c:hook_usb_bus_reset_flush`<br>XF2 B `0x3473D4` |
 | `0x116918` | `E594106C` → `E1A00004` | `apply_patch.py:main` |
-| `0x11691C` | `E5910000` → `EB08C2F6`<br>XF2 `EB08C392` | BL `0x3474FC` · `gapless.c:hook_usb_ep_flush_wait`<br>XF2 BL `0x34776C` |
+| `0x11691C` | `E5910000` → `EB08C2F6`<br>XF2 `EB08C32D` | BL `0x3474FC` · `gapless.c:hook_usb_ep_flush_wait`<br>XF2 BL `0x3475D8` |
 | `0x116920` | `E3500000` → `E8BD8038` | `apply_patch.py:main` |
 | `0x116924` | `1AFFFFFC` → `E1A00000` | `apply_patch.py:main` |
-| `0x154C20` | `E590106C` → `EA07CA52`<br>XF2 `EA07CAF5` | B `0x347570` · `gapless.c:hook_usb_ep0_setup_flush_wait`<br>XF2 B `0x3477FC` |
+| `0x154C20` | `E590106C` → `EA07CA52`<br>XF2 `EA07CA90` | B `0x347570` · `gapless.c:hook_usb_ep0_setup_flush_wait`<br>XF2 B `0x347668` |
 
 ### Settings / defaults
 
@@ -645,34 +645,34 @@ Run `firmware/mini/build.sh xf2`. The linker places writable state at `0x34C800`
 | `0x001030` | `E1A00000` → `E2522001` | `apply_patch.py:main` |
 | `0x001034` | `E1A00000` → `1AFFFFF6` | `apply_patch.py:main` |
 | `0x001038` | `E1A00000` → `EAFFFFF8` | `apply_patch.py:main` |
-| `0x0642C8` | `E59F1010` → `EA0B7D2E` | B `0x343788` · `xfade2_watch.h:hook_xf2_cache` |
-| `0x078F88` | `EBFFF8BB` → `EB0B44EF` | BL `0x34A34C` · `gapless.c:hook_ui_receive` |
-| `0x0949BC` | `EB00CB49` → `EB0ABEA6` | BL `0x34445C` · `gapless.c:hook_host_timer_init` |
-| `0x10B15C` | `EBFDB326` → `EA08E1B8` | B `0x343844` · `xfade2_watch.h:hook_xf2_cpu_yield` |
-| `0x10B198` | `E580B004` → `EA08E1B4` | B `0x343870` · `xfade2_watch.h:hook_xf2_cop_yield` |
-| `0x10B1AC` | `1AFFFFEC` → `EA08E1BD` | B `0x3438A8` · `xfade2_watch.h:hook_xf2_cop_resume` |
-| `0x10CC4C` | `E92D4FF0` → `EA08EE06` | B `0x34846C` · `xfade2_firmware.h:hook_xf2_setup` |
-| `0x110930` | `E5940008` → `EA08DDE1` | B `0x3480BC` · `xfade2_firmware.h:hook_xf2_cop_publish` |
-| `0x129F30` | `EBFFC430` → `EB087922` | BL `0x3483C0` · `xfade2_firmware.h:hook_xf2_next` |
-| `0x12A010` | `EBFFC3F8` → `EB0878EA` | BL `0x3483C0` · `xfade2_firmware.h:hook_xf2_next` |
-| `0x12A110` | `EBFFC3B8` → `EB0878AA` | BL `0x3483C0` · `xfade2_firmware.h:hook_xf2_next` |
-| `0x12A150` | `EBFFC391` → `EB08789D` | BL `0x3483CC` · `xfade2_firmware.h:hook_xf2_peek` |
-| `0x141548` | `E59F3024` → `EA081B16` | B `0x3481A8` · `xfade2_firmware.h:hook_xf2_sc_alt` |
-| `0x14157C` | `E92D4070` → `EA081B01` | B `0x348188` · `xfade2_firmware.h:hook_xf2_sc` |
-| `0x146498` | `E1D110B0` → `EB08075A` | BL `0x348208` · `xfade2_firmware.h:hook_xf2_alt_load` |
-| `0x14E764` | `E590106C` → `EA07D465` | B `0x343900` · `xfade2_watch.h:hook_xf2_relocate` |
-| `0x14EC48` | `EBFF4622` → `EB07E5C5` | BL `0x348364` · `xfade2_firmware.h:hook_xf2_release` |
-| `0x14EFC4` | `E5910000` → `EB07D23F` | BL `0x3438C8` · `xfade2_watch.h:hook_xf2_flush` |
-| `0x14F010` | `E5910000` → `EB07D233` | BL `0x3438E4` · `xfade2_watch.h:hook_xf2_prime` |
-| `0x151324` | `E59400E0` → `EB07DBBF` | BL `0x348228` · `xfade2_firmware.h:hook_xf2_wait` |
-| `0x151348` | `EBFB3E4E` → `EA07DBBC` | B `0x348240` · `xfade2_firmware.h:hook_xf2_acquire` |
-| `0x151360` | `EBFEEDBF` → `EB07DBC3` | BL `0x348274` · `xfade2_firmware.h:hook_xf2_process` |
-| `0x1513E4` | `EBFFD0B2` → `EB07DC04` | BL `0x3483FC` · `xfade2_firmware.h:hook_xf2_aux` |
-| `0x1513F8` | `EBFF241D` → `EB07DBF6` | BL `0x3483D8` · `xfade2_firmware.h:hook_xf2_pack_format` |
-| `0x151468` | `EBFF3C22` → `EB07DB82` | BL `0x348278` · `xfade2_firmware.h:hook_xf2_clock` |
-| `0x15146C` | `E3A00000` → `EA07DBB6` | B `0x34834C` · `xfade2_firmware.h:hook_xf2_done` |
-| `0x1582E8` | `E24EE004` → `EA07ACBD` | B `0x3435E4` · `xfade2_watch.h:hook_xf2_irq` |
-| `0x168DA4` | `000D20DC` → `003444AC` | ptr `0x3444AC` · `gapless.c:hook_host_timer` |
+| `0x0642C8` | `E59F1010` → `EA0B7E10` | B `0x343B10` · `xfade2_watch.h:hook_xf2_cache` |
+| `0x078F88` | `EBFFF8BB` → `EB0B4491` | BL `0x34A1D4` · `gapless.c:hook_ui_receive` |
+| `0x0949BC` | `EB00CB49` → `EB0ABF8B` | BL `0x3447F0` · `gapless.c:hook_host_timer_init` |
+| `0x10B15C` | `EBFDB326` → `EA08E29A` | B `0x343BCC` · `xfade2_watch.h:hook_xf2_cpu_yield` |
+| `0x10B198` | `E580B004` → `EA08E296` | B `0x343BF8` · `xfade2_watch.h:hook_xf2_cop_yield` |
+| `0x10B1AC` | `1AFFFFEC` → `EA08E29F` | B `0x343C30` · `xfade2_watch.h:hook_xf2_cop_resume` |
+| `0x10CC4C` | `E92D4FF0` → `EA08EDA4` | B `0x3482E4` · `xfade2_firmware.h:hook_xf2_setup` |
+| `0x110930` | `E5940008` → `EA08DD7F` | B `0x347F34` · `xfade2_firmware.h:hook_xf2_cop_publish` |
+| `0x129F30` | `EBFFC430` → `EB0878C0` | BL `0x348238` · `xfade2_firmware.h:hook_xf2_next` |
+| `0x12A010` | `EBFFC3F8` → `EB087888` | BL `0x348238` · `xfade2_firmware.h:hook_xf2_next` |
+| `0x12A110` | `EBFFC3B8` → `EB087848` | BL `0x348238` · `xfade2_firmware.h:hook_xf2_next` |
+| `0x12A150` | `EBFFC391` → `EB08783B` | BL `0x348244` · `xfade2_firmware.h:hook_xf2_peek` |
+| `0x141548` | `E59F3024` → `EA081AB4` | B `0x348020` · `xfade2_firmware.h:hook_xf2_sc_alt` |
+| `0x14157C` | `E92D4070` → `EA081A9F` | B `0x348000` · `xfade2_firmware.h:hook_xf2_sc` |
+| `0x146498` | `E1D110B0` → `EB0806F8` | BL `0x348080` · `xfade2_firmware.h:hook_xf2_alt_load` |
+| `0x14E764` | `E590106C` → `EA07D547` | B `0x343C88` · `xfade2_watch.h:hook_xf2_relocate` |
+| `0x14EC48` | `EBFF4622` → `EB07E563` | BL `0x3481DC` · `xfade2_firmware.h:hook_xf2_release` |
+| `0x14EFC4` | `E5910000` → `EB07D321` | BL `0x343C50` · `xfade2_watch.h:hook_xf2_flush` |
+| `0x14F010` | `E5910000` → `EB07D315` | BL `0x343C6C` · `xfade2_watch.h:hook_xf2_prime` |
+| `0x151324` | `E59400E0` → `EB07DB5D` | BL `0x3480A0` · `xfade2_firmware.h:hook_xf2_wait` |
+| `0x151348` | `EBFB3E4E` → `EA07DB5A` | B `0x3480B8` · `xfade2_firmware.h:hook_xf2_acquire` |
+| `0x151360` | `EBFEEDBF` → `EB07DB61` | BL `0x3480EC` · `xfade2_firmware.h:hook_xf2_process` |
+| `0x1513E4` | `EBFFD0B2` → `EB07DBA2` | BL `0x348274` · `xfade2_firmware.h:hook_xf2_aux` |
+| `0x1513F8` | `EBFF241D` → `EB07DB94` | BL `0x348250` · `xfade2_firmware.h:hook_xf2_pack_format` |
+| `0x151468` | `EBFF3C22` → `EB07DB20` | BL `0x3480F0` · `xfade2_firmware.h:hook_xf2_clock` |
+| `0x15146C` | `E3A00000` → `EA07DB54` | B `0x3481C4` · `xfade2_firmware.h:hook_xf2_done` |
+| `0x1582E8` | `E24EE004` → `EA07AD77` | B `0x3438CC` · `xfade2_watch.h:hook_xf2_irq` |
+| `0x168DA4` | `000D20DC` → `00344840` | ptr `0x344840` · `gapless.c:hook_host_timer` |
 
 </details>
 
@@ -702,7 +702,7 @@ The SCSI call at `0x0A7984` normally has no deliberate hang command.
 
 `gapless.c:hook_scsi_exec` accepts a single pending case when armed. `xfade2_watch.h:xf2_trip` records the cause and clears authorization. See the XF2 entry at `0x0A7984` in [USB controls](#usb-controls--live_fb).
 
-The supervisor masks interrupts, saves the fault, revokes authorization and calls the stock REBT dispatcher at `0x000F74`. The direct path writes DEV_RS at `0x000F88`. For chip ID byte `0x32`, `0x001064` leads to the copy of `0x000F9C..0x00139B` into `0x40000400..0x400007FF`. The relocated store from `0x001028` requests reset. If stock returns, the handler waits at `0x342958`.
+The supervisor masks interrupts, saves the fault, revokes authorization and calls the stock REBT dispatcher at `0x000F74`. The direct path writes DEV_RS at `0x000F88`. For chip ID byte `0x32`, `0x001064` leads to the copy of `0x000F9C..0x00139B` into `0x40000400..0x400007FF`. The relocated store from `0x001028` requests reset. If stock returns, the handler waits at `0x342C34`.
 
 ### Supervised Stage 1, December 20, 13:30–13:55
 
@@ -717,17 +717,31 @@ On `37b14d08cd1f7daf08aad43aed459b3255ed8e8ccba6cc99d513c191b04a2ff2`, **all fou
 
 ### GAP A · Reset cause
 
-The old store at `0x342930` put `0x5846E000 | cause` in uncached SDRAM at `0x1038EFE4`, shared with playback stages. NOLOAD only excludes the word from the linked image. OSOS ends at `0x34C800`, the patch clears `[0x34C800,0x379708)`, and the stock data copy at `0x02002C` starts at `0x10390004`. The linked test also seeds the old word and verifies that the stock scatter loader leaves it intact. The loss is bounded by the pre-REBT store and the post-boot XF2S read. The logs lack an intermediate RAM sample, so they cannot distinguish SDRAM loss, a loader overwrite or a later stage write.
+The old store at `0x342930` put `0x5846E000 | cause` in uncached SDRAM at `0x1038EFE4`, shared with playback stages. NOLOAD only excludes the word from the linked image. OSOS ends at `0x34C800`, the patch clears `[0x34C800,0x379718)`, and the stock data copy at `0x02002C` starts at `0x10390004`. The linked test also seeds the old word and verifies that the stock scatter loader leaves it intact. The loss is bounded by the pre-REBT store and the post-boot XF2S read. The logs lack an intermediate RAM sample, so they cannot distinguish SDRAM loss, a loader overwrite or a later stage write.
 
-The candidate writes the tag at `0x342940` through the stock IRAM mailbox accessor `0x000944`. Its chip check at `0x0005FC` selects `0x4001FF34` for ID byte `0x32` and `0x40017F34` otherwise. Stock writes boot mode at +0 and status at +8 (`0x00090C`, `0x00089C`), reads system information at +0x18 and settings at +0x20, clears events at +0x2C (`0x0DD6F0`) and writes +0x30 at `0x0B38C0`. No OSOS caller of that accessor uses +0x34. The reset copy is disjoint.
+The candidate writes the tag at `0x342C1C` through the stock IRAM mailbox accessor `0x000944`. Its chip check at `0x0005FC` selects `0x4001FF34` for ID byte `0x32` and `0x40017F34` otherwise. Stock writes boot mode at +0 and status at +8 (`0x00090C`, `0x00089C`), reads system information at +0x18 and settings at +0x20, clears events at +0x2C (`0x0DD6F0`) and writes +0x30 at `0x0B38C0`. No OSOS caller of that accessor uses +0x34. The reset copy is disjoint.
 
-The boot hook at `0x0887C4` reads once, accepts only the tag with causes 1–22, copies a valid word to `0x1034C7B4` and clears the consumed slot. There is no polling, allocation, disk I/O or authorization from retained data. Invalid or absent data means zero. The separate copy survives playback stage writes until the next successful arm. XF2S word 11 (byte 44) uses bit 7 as the fault marker and bits 1–6 for the cause. Bit 0 and the upper counters remain intact. The host always reports `last_fault`.
+The boot hook at `0x0887C4` reads once, accepts only the tag with causes 1–23, copies a valid word to `0x1034C674` and clears the consumed slot. There is no polling, allocation, disk I/O or authorization from retained data. Invalid or absent data means zero. The separate copy survives playback stage writes until the next successful arm. XF2S word 11 (byte 44) uses bit 7 as the fault marker and bits 1–6 for the cause. Bit 0 and the upper counters remain intact. The host always reports `last_fault`.
+
+**GAP A closed on hardware.** On December 20 at 14:48–14:53, the lead ran case 3 on `fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4`. The Mini reset itself and reached unarmed Main in 38.5 seconds. XF2S retained cause 3 through REBT.
 
 ### GAP B · COP sleep and playback
 
 At idle Main, `0x12` timed out with responsive UI, `armed=1` and arm stage 4. The lead used REBT to disarm. Idle needs no decoded frames. The request waits for the COP sleep store at `0x10B198`, where the hook publishes the start time before looping. The normal exit at `0x10B1AC` clears it. With no entry there is no deadline. A genuine stuck entry should still trip after three seconds. The idle result is compatible with an unused path and proves neither injection nor playback protection.
 
-For active native AAC, the CPU needs the COP ready counter at `0x110938` to advance. Without it the producer stops receiving frames and queued audio drains. Test-only `0x16` waits for the real COP (ID `0xAA`) at `0x110930` with supervision live and the native source active. It stalls before cache writeback and ready publication. The CPU IRQ checks the uncached timestamp every 50 ms and trips cause 22 after one second, ahead of the general worker and decoder limits. A normal publication clears its timestamp. Earlier stalls remain covered by worker and decoder progress checks. An idle or unsupported track cannot exercise this case.
+For active native AAC, the CPU needs the COP ready counter at `0x110938` to advance. Without it the producer stops receiving frames and queued audio drains. Test-only `0x16` waits for the real COP (ID `0xAA`) at `0x110930` with supervision live and the native source active. It stalls before cache writeback and ready publication. The CPU IRQ checks the uncached timestamp every 50 ms and trips cause 22 after one second, ahead of the general worker and decoder limits. A normal publication clears its timestamp. Worker and decoder checks only cover their respective ownership intervals. An idle or unsupported track cannot exercise this case.
+
+On the same build, the lead requested `0x16` at Main and started AAC. Stage 7 remained visible with NP frozen at 66 ms. USB and the UI responded, XF2S stayed armed with no fault, and no reset occurred in 90 seconds. The lead recovered over USB with REBT and boot. Ratings and Likes were unchanged.
+
+**What the host trace proves.** XHNG sets a request, without starting the one-second clock. Stock installs the AAC object at `0x01DC04`. Its vtable at `0x025CDC` dispatches slot +12 to `0x110778`. On CPU, the publication hook passes through and clears the stamp. On COP with both gates open it stalls before `0x110938`, so AAC Ready at `0x40008578` cannot consume that credit. A first-frame wedge there cannot produce the observed PCM. The hook now reads the processor byte as stock does at `0x000D68`.
+
+Unicorn reproduces the timeout with CPU publications and a queued slot stuck in state 9. After decode returns, stock drain at `0x10DD90` repeatedly checks `0x1238D0` and `0x11A4AC`. Neither the publication clock nor the old task deadlines cover that wait after ownership ends. The test supplies PCM lengths, processor identity and queue state, and stubs the decoder body, OS services and hardware. **The device observations cannot establish which core published, the stamp value or the exact blocked instruction.** The trace demonstrates a coverage gap. It does not establish that the device reached EOF.
+
+### Audio progress while armed
+
+The CPU IRQ samples the same stock PCM position as F7 53 every 50 ms. The worker at `0x151468` calls `0x1204F8`, which advances engine +0x2E08 at `0x120534`. The watch follows the engine through drain until session end. It requires DMA started (+0x1940), no resume pending (+0x28) and normal play (state 0 at +0x2994). Stock `0x1456E4` selects states 3 and 4 for scanning. Pause (1), stop (2), scans, the UI scrub flag, control polling, track setup and disarm discard the interval. Seek messages 5 and 12, decode entry, a changed track ID or a changed sample count restart the interval.
+
+More than 1.5 seconds frozen trips cause **23 (`0x17`)** even with live task timestamps. The IRQ cannot safely wait for the decoder, reclaim a DMA slot or transfer a pending COP write to stock. It revokes authorization and uses REBT. Playback does not automatically resume. Cause 23 is separate from the strict `0x16` publication test. Hardware validation of the audio deadline is pending.
 
 ### Offline verification and limits
 
@@ -737,9 +751,9 @@ python3 tools/mini/mini_xf2_hang_test.py --check-image build/mini/xf2/image.img
 python3 tests/mini/check_xf2_reset.py
 ```
 
-The candidate SHA-256 is `fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4`. The XF2 filter keeps its ARM entry and uses a Thumb body to fit the fixed slot. The payload ends at `0x34C7C0`, leaving 64 bytes. All 105 changed words before the payload are relocated hooks in the tables. The published images are unchanged.
+The XF2 candidate SHA-256 is `0c168488369345167dc150051253ea9d86bf320445f1c4acdcb53e32602043dc`. Filter and GetResource use Thumb bodies with ARM entries to fit the fixed slot. The stock GetResource return goes through an ARM bridge. The payload ends at `0x34C680`, leaving 384 bytes. All 105 changed words before the payload relative to the prior XF2 image are relocated hooks in the tables. Both published images are unchanged.
 
-The optional Unicorn 2.1 check executes both reset paths, stock scatter loading at `0x01FF64`, the event clear, boot hook and XF2S response with the old SDRAM word erased. It tests invalid tags, consumption on a second boot and the COP deadline across timer wrap. **The external loader is absent from this model.** Hardware preservation of +0x34 is still unverified. Require a supervised strict cause match before closing GAP A.
+The Unicorn 2.1 check executes both reset paths, scatter loading at `0x01FF64`, the event clear, boot hook and XF2S. It checks timer wrap, controls and live task timestamps. Pass a build directory containing the previous ELF and images as the optional argument to reproduce 90 seconds without a trip. With the new image the same stage 7 freeze reaches REBT at 1.55 seconds. The model omits the external loader.
 
 ### Settings and recovery
 

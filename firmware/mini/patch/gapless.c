@@ -2289,7 +2289,7 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             if ((play ^ XF2_PLAY_TAG) <= 7u) counts |= (play ^ XF2_PLAY_TAG) << 1;
             /* Bit 7 distinguishes a fault from the two stage fields. */
             if (XF_BOOT_FAULT) play = XF_BOOT_FAULT;
-            if ((play ^ XF2_FAULT_TAG) <= XF_COP_PUBLISH)
+            if ((play ^ XF2_FAULT_TAG) <= XF_AUDIO_STALL)
                 counts = (counts & ~255u) | 128u | ((play ^ XF2_FAULT_TAG) << 1);
             reply[11] |= counts; /* reason is 0 or 1 */
             STOCK_CACHE_FLUSH();
@@ -2488,7 +2488,7 @@ uint32_t hook_boot_init(const char *name, void (*fn)(void), uint32_t arg,
     uint32_t fault = *slot;
     XF_BOOT_FAULT = 0;
     XF2_PLAY = 0;
-    if ((fault ^ XF2_FAULT_TAG) - 1u < XF_COP_PUBLISH) {
+    if ((fault ^ XF2_FAULT_TAG) - 1u < XF_AUDIO_STALL) {
         XF_BOOT_FAULT = fault;
         *slot = 0;
     }
@@ -3998,6 +3998,10 @@ static const uint32_t *build_music_menu(void) {
 static __attribute__((naked)) const void *orig_get_resource(void *res, uint32_t tag, uint32_t id) {
     (void)res; (void)tag; (void)id;
     __asm__ volatile(
+#ifdef PATCH_XFADE2
+        /* Supply an ARM LR to stock, then exchange back to resource_body. */
+        "push {r4, lr}\nbl 1f\npop {r4, lr}\nbx lr\n1:\n"
+#endif
         "push {r2, r3, r4, r5, r6, lr}\n"
         "ldr pc, [pc, #-4]\n"
         ".word 0x00071c04\n"
@@ -4005,7 +4009,16 @@ static __attribute__((naked)) const void *orig_get_resource(void *res, uint32_t 
 }
 
 /* Patched at GetResource entry 0x00071c00 (b hook_get_resource) */
+#ifdef PATCH_XFADE2
+/* Keep both stock boundaries in ARM. Stock returns via LDM pc. */
+static const void * __attribute__((target("thumb"),noinline)) resource_body(void *,uint32_t,uint32_t);
 const void *hook_get_resource(void *res, uint32_t tag, uint32_t id) {
+    return resource_body(res, tag, id);
+}
+static const void *resource_body(void *res, uint32_t tag, uint32_t id) {
+#else
+const void *hook_get_resource(void *res, uint32_t tag, uint32_t id) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu) {
         if (tag == 0x53747220u && id == STR_SNAPPY_LABEL_ID) { /* 'Str ' Snappy */
             return (const void *)k_str_snappy_label;
@@ -5559,6 +5572,8 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
         for (;;) {}
     }
 #endif
+    g_audio_since = 0;
+    g_audio_engine = g_xf2_producing ? engine : 0;
     decode_body(engine, codec);
     g_xf2_producing = 0;
     if (g_xf2_disarming) xf2_host_scsi_disarm();

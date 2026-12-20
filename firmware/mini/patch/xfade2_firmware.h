@@ -36,7 +36,7 @@ static int xf2_dma_starved(uint8_t *engine) {
 void xf2_cop_publish(void) {
     /* Both gates are uncached. COP must see CPU arming after idle. */
     if(XF2_WATCH_LIVE && XF2_COP[0]) {
-        int on_cop = (*(volatile uint32_t *)0x60000000u & 255u) == 0xaau;
+        int on_cop = *(volatile uint8_t *)0x60000000u == 0xaau;
         if(!on_cop)XF2_COP[2]++;
         XF_PUBLISH_SINCE=PP5020_USEC_TIMER | 1u;
 #ifdef PATCH_XFADE2_FAILSAFE
@@ -71,6 +71,30 @@ static uint32_t g_xf2_enabled, g_xf2_sc, g_xf2_gain;
 uint32_t g_xf2_active;
 volatile uint32_t g_xf2_busy;
 static volatile uint32_t g_xf2_polling;
+
+/* 151468 -> 120534 advances the same sample count as F7 53. A task
+ * heartbeat, timer interrupt or empty DMA refill is not PCM progress. */
+static void xf2_audio_watch(uint32_t now) {
+    static uint32_t position, track;
+    volatile uint8_t *e=g_audio_engine;
+    if(!e || !xf2_fs_hooks_armed() || g_xf2_disarming || g_xf2_opening ||
+       g_xf2_polling || e[0x2994] || !*(volatile uint32_t *)(e+0x1940) ||
+       *(volatile uint32_t *)(e+0x28) ||
+       ((g_host_overlay>>8)&255u)==1u) {
+        g_audio_since=0;
+        return;
+    }
+    uint32_t samples=*(volatile uint32_t *)(e+0x2e08), tid=g_dev_ctl.cur_tid;
+    if(!g_audio_since || samples!=position || tid!=track) {
+        position=samples;
+        track=tid;
+        g_audio_since=now|1u;
+    } else if(now-(g_audio_since & ~1u)>1500000u) {
+        /* An IRQ cannot quiesce a pinned writer or replay the decoder. */
+        xf2_trip(XF_AUDIO_STALL);
+    }
+}
+
 uint32_t g_xf2_stock_track;
 static uint32_t g_xf2_bytes, g_xf2_epoch, g_xf2_sleeping;
 /* All mutable XF2 state belongs to the boot-cleared range. Explicitly
@@ -537,6 +561,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_poll(uint8_t *engine,ui
     int stop=IRAM_POLL_MSG(engine,codec);
     uint8_t msg=engine[0x1314u];if(msg==0xff)engine[0x1314u]=saved;
     *seek=msg==5u || msg==12u;
+    if(stop || *seek)g_audio_since=0;
     if(!stop && !*seek) {
         /* The worker can retire the only launch notice inside the
          * gate. Retry before yielding or asking for another frame. */
@@ -831,6 +856,7 @@ __attribute__((naked)) void hook_xf2_setup(void) {
 void __attribute__((target("thumb"),noinline)) xf2_session_end(void) {
     if(!xf2_fs_hooks_armed() && !g_xf2_disarming)return;
     uint32_t irq=xf2_irq();
+    g_audio_engine=0;
     g_xf2_opening=0;
     xf_close(&XF2_T.coverage,&g_xf2_history);
     xf2_restore(irq);
