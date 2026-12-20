@@ -1,0 +1,70 @@
+"""Synthetic audits and guarded maintenance. Never discover a real device."""
+from unittest.mock import Mock, call
+
+import pytest
+
+import mini_xf2_device_test as d
+
+
+def test_boot_only_ejects_once(monkeypatch):
+    checked = Mock()
+    send = Mock()
+    eject = Mock()
+    monkeypatch.setattr(d, 'unmounted', checked)
+    monkeypatch.setattr(d.ctl, 'sg_exec', send)
+    monkeypatch.setattr(d.ctl, 'find_mini_sg', lambda: 'sg')
+    monkeypatch.setattr(d.ctl, 'find_mini_blk', lambda: 'blk')
+    monkeypatch.setattr(d, 'state', Mock(side_effect=[
+        dict(screen_id=screen) for screen in (d.DISK, 0x3380, 0x3380, d.MAIN)]))
+    monkeypatch.setattr(d.time, 'sleep', lambda _: None)
+    monkeypatch.setattr(d.subprocess, 'run', eject)
+    d.boot('blk')
+    checked.assert_called_once_with('blk')
+    assert send.call_args_list == [call('sg', bytes.fromhex(c)) for c in ('1e0000000000', '1b0000000200')]
+    eject.assert_called_once_with(['eject', 'blk'], check=True, timeout=10)
+
+
+def test_compare(monkeypatch):
+    monkeypatch.setattr(d.ctl, 'MINI_SERIAL', 'mock')
+    a = dict(serial='mock', ratings={'track': [80, None]}, track_count=1,
+             preferences_sha256='prefs', pull_likes={})
+    d.compare(a, dict(a, ratings={'track': [80, 80]}))
+    for change in (dict(serial='wrong'), dict(ratings={'track': [80, 60]}),
+                   dict(ratings={'track': [60, 80]}), dict(preferences_sha256='changed'),
+                   dict(pull_likes={'changed': True})):
+        with pytest.raises(RuntimeError):
+            d.compare(a, dict(a, **change))
+
+
+def test_flash_requires_local_approval_and_preserves_backup(tmp_path, monkeypatch):
+    monkeypatch.setattr(d, 'STATE', tmp_path)
+    monkeypatch.setattr(d.ctl, 'MINI_SERIAL', 'mock')
+    monkeypatch.setenv('MINI_DATABASE_SHA256', 'reviewed')
+    monkeypatch.setattr(d, 'PART_SIZE', 8)
+    monkeypatch.setattr(d, 'RELEASE_SIZE', 4)
+    monkeypatch.setattr(d, 'RELEASE', d.sha(b'base'))
+    monkeypatch.setattr(d, 'TEST', d.sha(b'test'))
+    monkeypatch.setattr(d, 'STAGE1', d.sha(b'prev'))
+    image = tmp_path / 'candidate'
+    image.write_bytes(b'test')
+    monkeypatch.setattr(d, 'locate', lambda: {'devnum': 5})
+    monkeypatch.setattr(d, 'state', lambda: dict(screen_id=d.DISK))
+    monkeypatch.setattr(d, 'disk', lambda: 'blk')
+    monkeypatch.setattr(d, 'partition', Mock(side_effect=[b'base1234', b'prev1234', b'prev0000']))
+    monkeypatch.setattr(d.ctl, 'find_mini_sg', lambda: 'sg')
+    monkeypatch.setattr(d.xf, 'read_status', lambda _: dict(armed=0, arm_req=0))
+    write = Mock()
+    monkeypatch.setattr(d, 'write_and_boot', write)
+    approval = tmp_path / 'allowlist.sha256'
+    approval.write_text('')
+    with pytest.raises(RuntimeError, match='approved'):
+        d.flash(image)
+    write.assert_not_called()
+    approval.write_text(d.TEST)
+    d.save(tmp_path / 'audit.json', dict(serial='mock', database_sha256='reviewed',
+           crossfade_enabled=True, shuffle_enabled=False, device=d.locate()))
+    d.flash(image)
+    d.flash(image)
+    with pytest.raises(RuntimeError, match='differs'):
+        d.flash(image)
+    assert write.call_count == 2 and d.recovery_image() == b'base1234'

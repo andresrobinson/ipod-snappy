@@ -4,15 +4,18 @@ import argparse
 import hashlib
 from concurrent.futures import Future
 from pathlib import Path
+import subprocess
 import sys
 from threading import Thread
 import time
 
 import ipod_ctl as ctl
 import mini_xf2_arm as xf
+import mini_xf2_device_test as device
 
-XF2_SHA256 = '37b14d08cd1f7daf08aad43aed459b3255ed8e8ccba6cc99d513c191b04a2ff2'
-TYPES = {1: 'IRQ mask', 2: 'worker wait', 3: 'decoder', 4: 'USB', 0x12: 'COP sleep'}
+RECOVERY_SECONDS = 90
+XF2_SHA256 = device.TEST
+TYPES = {1: 'IRQ mask', 2: 'worker wait', 3: 'decoder', 4: 'USB', 0x12: 'COP sleep', 0x16: 'AAC COP publication'}
 MANUAL = ('No retry. Unlock Hold, then hold Menu + Select until the Apple logo appears. '
           'For Disk Mode immediately hold Select + Play/Pause until Disk Mode appears.')
 
@@ -74,59 +77,99 @@ def usb_probe(sg):
         pass  # Only a new enumeration and matching retained fault count.
 
 
-def inject(kind, original, sg):
+def trigger(kind, original, sg):
     if generation() != original:
         raise RuntimeError('Device changed before XHNG')
     start = time.monotonic()
     ctl.sg_exec(sg, b'\xf7\x42XHNG' + bytes([kind, 0, 0, 0]))
+    if kind == 0x16:
+        print('Start reviewed native AAC playback on the player within 60 s.', flush=True)
     if kind == 4:
         Thread(target=usb_probe, args=(sg,), daemon=True).start()
-    lost = None
-    while True:
-        current = generation()
-        if current != original and lost is None:
-            lost = time.monotonic() - start
-            print(f'USB generation changed after {lost:.2f} s', flush=True)
-        if current and current != original:
-            break
+    while (current := generation()) == original:
         time.sleep(0.05)
-    print(f'Re-enumerated after {time.monotonic() - start:.2f} s', flush=True)
-    # Wait for the new SG node, then poll successful status reads for UI readiness.
-    while generation() == current:
+    print(f'USB generation changed after {time.monotonic() - start:.2f} s', flush=True)
+    return start, current
+
+
+def recover(kind, original, start, current, recovery_only=False):
+    previous = original
+    changes = 0
+    booted = False
+    while True:
+        if not current or current == original:
+            time.sleep(0.1)
+            current = generation()
+            continue
+        if current != previous:
+            changes += 1
+            if changes > 3:
+                raise RuntimeError('More than three USB generation changes')
+            previous = current
+            booted = False
+            print(f'Re-enumerated after {time.monotonic() - start:.2f} s '
+                  f'(generation {changes})', flush=True)
         try:
-            new_sg = xf.find_sg()
+            sg = xf.find_sg()
+            status = xf.read_status(sg)
+            if status['armed'] or status['arm_req']:
+                break
+            state = ctl.read_state(sg)
+            block = ctl.find_mini_blk() if state['screen_id'] == device.DISK else None
         except ctl.AmbiguousMini:
             raise
-        except RuntimeError as exc:
-            if 'Missing Mini node' not in str(exc):
+        except (RuntimeError, OSError) as exc:
+            # Nodes can lag enumeration. The stock loader rejects vendor reads.
+            message = str(exc)
+            pending = message.startswith(('Missing Mini node', 'SG_IO error: status=2 '))
+            if not (pending or isinstance(exc, OSError) or message.startswith(
+                    ('SG_IO error:', 'iPod Mini 2G (05ac:1205) not found', 'Pinned Mini not found'))):
                 raise
-        else:
-            break
-        time.sleep(0.1)
-    else:
-        raise RuntimeError('Lost new USB generation')
-    while generation() == current:
-        status = xf.read_status(new_sg)
-        if status['armed'] or status['arm_req']:
-            raise RuntimeError('Unexpected authorization after reset')
-        if status['ui_menu_up'] and idle(new_sg) and generation() == current:
-            fault = status.get('last_fault')
+            latest = generation()
+            if latest == current:
+                if not pending:
+                    raise
+                time.sleep(0.25)
+                latest = generation()
+            current = latest
+            continue
+        current = generation()
+        if current != previous:
+            continue
+        if block and not booted:
+            print(f'USB screen after {time.monotonic() - start:.2f} s', flush=True)
+            booted = True
+            device.boot(block)
+        elif status['ui_menu_up'] and state['screen_id'] == device.MAIN and not state['tid']:
+            fault = status.get('last_fault', 0)
             if fault != kind:
-                raise RuntimeError(f'XF2S fault {fault}, expected {kind}')
+                mismatch = f'XF2S fault {fault}, expected {kind}'
+                if not recovery_only:
+                    raise RuntimeError(mismatch)
+                print(f'WARNING recovery only: {mismatch}', file=sys.stderr)
             print(f'PASS unarmed Main after {time.monotonic() - start:.2f} s, '
-                  f'XF2S fault {fault:#x} (field {128 | fault << 1:#04x})')
+                  f'XF2S fault {fault:#x}')
             return
         time.sleep(0.25)
-    raise RuntimeError('Device changed during recovery')
+        current = generation()
+    raise RuntimeError('Unexpected authorization after reset')
+
+
+def inject(kind, original, sg, recovery_only=False):
+    # Keep a separate bound on XHNG and the first disconnect. Never replay XHNG.
+    start, current = bounded(lambda: trigger(kind, original, sg), 60)
+    bounded(lambda: recover(kind, original, start, current, recovery_only), RECOVERY_SECONDS)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--recovery-only', action='store_true',
+                        help='Warn on a cause mismatch for pre-fix images')
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--check-image', type=Path, metavar='FILE',
                         help='Verify the experimental image offline and exit without USB access')
     action.add_argument('kind', nargs='?', type=lambda value: int(value, 0), choices=TYPES,
-                        help='1 IRQ mask, 2 worker, 3 decoder, 4 USB, 0x12 COP sleep')
+                        help='1 IRQ mask, 2 worker, 3 decoder, 4 USB, 0x12 COP sleep, 0x16 armed AAC publication')
     args = parser.parse_args()
     if args.check_image is not None:
         with args.check_image.open('rb') as image:
@@ -138,9 +181,9 @@ def main():
     kind = args.kind
     try:
         original, sg = bounded(arm, 10)
-        print(f'Armed. Injecting {TYPES[kind]} once. Recovery timeout 60 s.', flush=True)
-        bounded(lambda: inject(kind, original, sg), 60)
-    except (OSError, RuntimeError, KeyboardInterrupt) as exc:
+        print(f'Armed. Injecting {TYPES[kind]} once. Recovery timeout {RECOVERY_SECONDS} s after reset.', flush=True)
+        inject(kind, original, sg, args.recovery_only)
+    except (OSError, RuntimeError, subprocess.SubprocessError, KeyboardInterrupt) as exc:
         print(f'FAIL {str(exc) or type(exc).__name__}. {MANUAL}', file=sys.stderr)
         return 1
     return 0

@@ -34,10 +34,16 @@ static int xf2_dma_starved(uint8_t *engine) {
 /* Runs in the AAC COP decoder, BEFORE its ready counter at 110938.
  * Stock 642b8 writes back the cache of the executing core. */
 void xf2_cop_publish(void) {
-    if(!xf2_fs_hooks_armed())return;
-    if(XF2_COP[0]) {
-        if((*(volatile uint32_t *)0x60000000u&255u)!=0xaau)XF2_COP[2]++;
+    /* Both gates are uncached. COP must see CPU arming after idle. */
+    if(XF2_WATCH_LIVE && XF2_COP[0]) {
+        int on_cop = (*(volatile uint32_t *)0x60000000u & 255u) == 0xaau;
+        if(!on_cop)XF2_COP[2]++;
+        XF_PUBLISH_SINCE=PP5020_USEC_TIMER | 1u;
+#ifdef PATCH_XFADE2_FAILSAFE
+        if(on_cop && XF_XHNG==XF_COP_PUBLISH) for (;;) {}
+#endif
         STOCK_CACHE_FLUSH();XF2_COP[1]++;
+        XF_PUBLISH_SINCE=0;
     }
 }
 __attribute__((naked)) void hook_xf2_cop_publish(void) {

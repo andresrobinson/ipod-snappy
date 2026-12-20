@@ -4,7 +4,7 @@
 enum xf2_fault {
     XF_UI=1, XF_WORKER, XF_DECODER, XF_USB, XF_CACHE, XF_GAP, XF_POOL,
     XF_FORMAT, XF_GAIN, XF_QUIESCE, XF_SOURCE, XF_FRAME, XF_TAIL, XF_DRAIN,
-    XF_FALLBACK, XF_FIFO, XF_DETACH, XF_COP_YIELD, XF_USB_FLUSH, XF_USB_PRIME, XF_OPEN
+    XF_FALLBACK, XF_FIFO, XF_DETACH, XF_COP_YIELD, XF_USB_FLUSH, XF_USB_PRIME, XF_OPEN, XF_COP_PUBLISH
 };
 #define XF2_FAULT_TAG 0x5846e000u
 static volatile uint32_t g_xf2_open_at, g_xf2_opening;
@@ -25,6 +25,13 @@ extern volatile uint32_t g_xf2_busy;
 #define XF_USB_POWER (*(volatile uint8_t *)0x6000d03cu & 8u)
 #define XF_COP_SINCE (&XF2_WATCH_LIVE)[1]
 #define XF_TIMER_SAMPLE (&XF2_WATCH_LIVE)[2]
+/* Stock reboot mailbox, past the last OSOS field (+0x30). The stock
+ * accessor selects the IRAM bank from PP_VER1 without a poll. */
+static inline volatile uint32_t *xf2_fault_slot(void) {
+    return ((volatile uint32_t *(*)(unsigned))0x944u)(0x34u);
+}
+#define XF_PUBLISH_SINCE (&XF2_WATCH_LIVE)[4]
+#define XF_BOOT_FAULT (&XF2_WATCH_LIVE)[5]
 #define XF_XHNG (&XF2_WATCH_LIVE)[3]
 static volatile uint32_t g_xf2_usb_busy, g_xf2_tick, g_xhng_at;
 
@@ -41,7 +48,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_watch_start(void) {
         !(XF_REG(0x60004020u)&1) || (XF_REG(0x6000402cu)&1) ||
         !(XF_REG(0x60005000u)&0x80000000u))
         return 0;
-    XF_COP_SINCE=0;
+    XF_BOOT_FAULT=XF_PUBLISH_SINCE=XF_COP_SINCE=0;
     g_xf2_tick=g_xf2_ui_at=now;
     XF2_WATCH_LIVE=1;
     return 1;
@@ -49,7 +56,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_watch_start(void) {
 
 __attribute__((noreturn,noinline)) void xf2_trip(unsigned cause) {
     xf2_host_irq_save();
-    XF2_PLAY = XF2_FAULT_TAG | cause;
+    *xf2_fault_slot() = XF2_FAULT_TAG | cause;
     g_xf2_host_state = XF2_HOST_IDLE;
     /* Same chip detection and bounded IRAM reset sequence as F7 42 REBT.
      * Never restart the resident OSOS while the reset is pending. */
@@ -74,8 +81,11 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
     uint32_t now=PP5020_USEC_TIMER;
     if(now-g_xf2_tick<50000u)return;
     g_xf2_tick=now;
+    /* Read the clock after each COP stamp to avoid racing a new frame. */
+    uint32_t publish=XF_PUBLISH_SINCE;
+    if(publish && PP5020_USEC_TIMER-(publish & ~1u)>=1000000u)xf2_trip(XF_COP_PUBLISH);
     uint32_t cop=XF_COP_SINCE;
-    if(cop && now-(cop & ~1u)>=XF2_STALL_US)xf2_trip(XF_COP_YIELD);
+    if(cop && PP5020_USEC_TIMER-(cop & ~1u)>=XF2_STALL_US)xf2_trip(XF_COP_YIELD);
     if(g_xf2_disarming && now-g_xf2_disarm_since>=XF2_STALL_US)xf2_trip(XF_DETACH);
     if(g_xf2_opening && now-g_xf2_open_at>=XF2_STALL_US)xf2_trip(XF_OPEN);
     if(g_xf2_usb_busy) {

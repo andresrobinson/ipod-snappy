@@ -2246,7 +2246,7 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
 #ifdef PATCH_XFADE2_FAILSAFE
     if (g_boot_inited == 0xCAFEBABEu && cdb[0] == 0xF7u && cdb[1] == 0x42u) {
         if (cdb[2]=='X' && cdb[3]=='H' && cdb[4]=='N' && cdb[5]=='G' &&
-            !cdb[7] && ((unsigned)(cdb[6]-1)<4 || cdb[6]==XF_COP_YIELD) &&
+            !cdb[7] && ((unsigned)(cdb[6]-1)<4 || cdb[6]==XF_COP_YIELD || cdb[6]==XF_COP_PUBLISH) &&
             g_xf2_host_state==XF2_HOST_ARMED && !XF_XHNG) {
             g_xhng_at=PP5020_USEC_TIMER;
             XF_XHNG=cdb[6];
@@ -2288,7 +2288,8 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             uint32_t play = XF2_PLAY;
             if ((play ^ XF2_PLAY_TAG) <= 7u) counts |= (play ^ XF2_PLAY_TAG) << 1;
             /* Bit 7 distinguishes a fault from the two stage fields. */
-            if ((play ^ XF2_FAULT_TAG) <= XF_OPEN)
+            if (XF_BOOT_FAULT) play = XF_BOOT_FAULT;
+            if ((play ^ XF2_FAULT_TAG) <= XF_COP_PUBLISH)
                 counts = (counts & ~255u) | 128u | ((play ^ XF2_FAULT_TAG) << 1);
             reply[11] |= counts; /* reason is 0 or 1 */
             STOCK_CACHE_FLUSH();
@@ -2482,6 +2483,16 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
 uint32_t hook_boot_init(const char *name, void (*fn)(void), uint32_t arg,
                         uint32_t prio, uint32_t stack_sz, uint32_t a, uint32_t b) {
     force_bss_init();
+#ifdef PATCH_XFADE2
+    volatile uint32_t *slot = xf2_fault_slot();
+    uint32_t fault = *slot;
+    XF_BOOT_FAULT = 0;
+    XF2_PLAY = 0;
+    if ((fault ^ XF2_FAULT_TAG) - 1u < XF_COP_PUBLISH) {
+        XF_BOOT_FAULT = fault;
+        *slot = 0;
+    }
+#endif
 #ifdef PATCH_HEAP_DIAG9
     heap9_sample(1u); /* early boot; tail site is lazy, recorded separately */
 #endif
@@ -5010,7 +5021,16 @@ int hook_utf16_cmp_ci(void *locale, const uint16_t *s1, uint32_t len1,
  * Never write entry[0x1c] = 2 (cache fail), so normal unfiltered views (Songs/Albums/Artists)
  * never see stale cached failures if ClearFilterCache skips clearing [pl+0x124].
  */
+#ifdef PATCH_XFADE2
+/* Keep the stock entry in ARM and fit the test build in its fixed slot. */
+static int __attribute__((target("thumb"),noinline)) filter_body(uint8_t *, uint8_t *);
 int hook_filter_track(uint8_t *db, uint8_t *entry) {
+    return filter_body(db, entry);
+}
+static int filter_body(uint8_t *db, uint8_t *entry) {
+#else
+int hook_filter_track(uint8_t *db, uint8_t *entry) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu) {
         g_last_db = db;
         uint8_t mode = g_db_filter_mode;

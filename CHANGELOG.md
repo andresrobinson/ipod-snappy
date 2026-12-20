@@ -17,6 +17,9 @@
 
 ## Mini 0.5.2
 
+- Record four supervised hands-free recoveries and missing cause codes. Move experimental XF2 reset diagnostics to the stock IRAM mailbox and add an armed AAC coprocessor stall test. Hardware retention still needs verification.
+- Follow REBT generations, boot from the USB screen and require an unarmed idle Main and matching XF2S cause. Add the legacy `--recovery-only` option and supervised Mini maintenance and audit commands.
+
 The release and tools-only images are unchanged by the separate [experimental supervisor reset](docs/mini.md#supervised-fault-injection--xhng).
 
 - Join compatible tracks without draining the audio queue. Restore the first ALAC packet.

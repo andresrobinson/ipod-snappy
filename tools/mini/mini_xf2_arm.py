@@ -62,7 +62,7 @@ def read_status(sg: str, *, timeout_ms=5000) -> dict:
         "arm_completed": cov[7] >> 24,
         "last_arm_stage": 0 if fault else (cov[7] >> 4) & 7,
         "last_play_stage": 0 if fault else (cov[7] >> 1) & 7,
-        **({"last_fault": fault} if fault else {}),
+        "last_fault": fault,
     }
 
 

@@ -20,7 +20,7 @@ Snappy patches the original iPod interface and audio player. Hold Select to like
 |---|---|---|---|
 | [Video 5.5G](docs/video.md) | 1.3, 64 MB | 0.8.11 | Faster menus and art, new Now Playing layout, crossfade. Album rows and screenshots are test-only. |
 | [Classic 7G](docs/classic.md) | 2.0.5 | 0.7.6 | Menus-only profile with playback and USB tools. Stock performance settings. Final soak pending. |
-| [Mini 2G](docs/mini.md) | 1.4.1 | 0.5.2 | Gapless playback and tools-only build. Experimental XF2 can hang. USB recovery remains unresolved. |
+| [Mini 2G](docs/mini.md) | 1.4.1 | 0.5.2 | Gapless playback and tools-only build. Experimental XF2 recovered from four supervised stalls. Reset cause retention remains unverified. |
 
 ## Before and after
 
