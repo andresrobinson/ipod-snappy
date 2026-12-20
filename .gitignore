@@ -1,0 +1,21 @@
+/local/
+build/
+.privacy-terms
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.bin
+*.img
+*.ipsw
+*.elf
+*.o
+*.log
+*.jsonl
+*.tsv
+manifest.json
+iTunesDB*
+Play Counts*
+*.sqlite*
+*.gpr
+*.rep/

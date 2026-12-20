@@ -1,0 +1,2 @@
+# Required by sync_ipod.py when attaching or refreshing cover art.
+Pillow>=12.1.0

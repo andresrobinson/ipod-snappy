@@ -1,0 +1,22 @@
+{
+  "version": "Snappy 0.7.1",
+  "flags": {
+    "bundle": "snappy",
+    "ab_harness": true,
+    "nor_release": true,
+    "with_liked": true,
+    "with_genius_off": true,
+    "with_menu_cleanup": true,
+    "with_loudness": true,
+    "with_radio": true,
+    "with_crossfade": true,
+    "with_album_artist": true,
+    "with_np_marquee": true,
+    "with_recently_added": true,
+    "with_cat_cache": true,
+    "with_dcache_fast": false,
+    "with_art_boost": true,
+    "art_boost_mask": 0,
+    "with_cf_dir_prefetch": false
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "allow_removed": [
+    "with_dcache_fast",
+    "with_cat_cache",
+    "with_art_boost",
+    "with_np_art_fast"
+  ]
+}

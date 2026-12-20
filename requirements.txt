@@ -1,0 +1,4 @@
+-r sync/requirements-artwork.txt
+mutagen
+numpy
+pytest

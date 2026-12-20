@@ -1,0 +1,300 @@
+/* TASK037 serialized CPU audio state. No firmware addresses or scheduling.
+ * Caller serializes all operations, and may cancel only after the worker's
+ * acquire/pack/commit transaction and downstream flush have quiesced.
+ * A/B partitions are admission limits in one retained circular PCM arena;
+ * B's consumed fade prefix remains pinned until A is fully reclaimed.
+ */
+#ifndef XFADE_AUDIO_H
+#define XFADE_AUDIO_H
+#include "xfade_logic.h"
+#include "xfade_gain.h"
+#include "xfade_policy.h"
+#define XF_HOLD_MAX (8u*XF_AUDIO_BLOCK)
+#define XF_AUDIO_CAP ((XF_A_PARTITION_BYTES+XF_B_PARTITION_BYTES)/4u)
+#define XF_AUDIO_BLOCK 1024u
+#define XF_FADE_SEC 2u
+
+typedef struct {
+    uint32_t id, base, published, consumed, end, rate, gain;
+    uint32_t eof, eligible, successor, decided, fading, held;
+    uint32_t fade_frames,mix_t,mix_rem,ticket,bucket;
+} xf_audio_source;
+typedef struct {
+    xf_audio_source sources[2];
+    uint32_t writer, reader, produced, reclaimed, write_offset, read_offset;
+    uint32_t epoch, started, paused, cancelled;
+    uint32_t low_water, emergencies, joins, mixed, readiness_seq;
+    int32_t margin;
+    uint64_t saturations;
+    volatile xf_coverage *coverage;
+    uint32_t starved;
+} xf_audio;
+#define XF_B_READY_FRAMES(rate) XF_AUDIO_BLOCK
+static inline void xf_audio_bind_fade(xf_audio_source *a, uint32_t b_end) {
+    a->fade_frames=xf_fade_frames(a->rate,a->end,b_end);
+}
+/* Producer snapshot survives retirement, setup drains and controller events. */
+static inline void xf_audio_attach(xf_audio *s,volatile xf_coverage *c,xf_history *h,
+                                   uint32_t channels,int album) {
+    xf_audio_source *b=&s->sources[(s->writer-1u)&1u];
+    uint32_t tiny=b->end<b->rate/2u;
+    s->coverage=c;
+    b->ticket=h->ticket;
+    h->ticket=0;
+    int match=xf_decoder_format_match(h->rate,h->channels,b->rate,channels);
+    b->bucket=match==0?XF_COV_FORMAT_MISMATCH:
+        tiny||h->short_track?XF_COV_SHORT_LT_500MS:
+        h->album?XF_COV_GAPLESS_ALBUM_ORDER:XF_COV_OTHER;
+    if(s->writer-s->reader==2u) {
+        xf_audio_source *a=&s->sources[s->reader&1u];
+        if(b->bucket!=XF_COV_OTHER)a->eligible=0;
+        xf_audio_bind_fade(a,b->end);
+    }
+    h->rate=b->rate;h->channels=channels;h->short_track=tiny;h->album=album;
+}
+static inline void xf_audio_heard(xf_audio *s,xf_audio_source *b,uint32_t bucket) {
+    if(b->ticket) {
+        xf_credit(s->coverage,b->ticket,bucket);
+        b->ticket=0;
+    }
+}
+static inline uint32_t xf_audio_used(const xf_audio *s) {return s->produced-s->reclaimed;}
+static inline void xf_audio_init(xf_audio *s, uint32_t epoch) {
+    *s=(xf_audio){0};s->epoch=epoch;s->low_water=XF_AUDIO_CAP;
+}
+static inline xf_audio_source *xf_audio_current(xf_audio *s) {
+    return &s->sources[s->reader&1u];
+}
+static inline uint32_t xf_audio_index(uint32_t base, uint32_t position) {
+    return (uint32_t)(((uint64_t)base+position)%XF_AUDIO_CAP);
+}
+/* A begins at source coordinate zero; seek starts a new epoch with a new end. */
+static inline int xf_audio_begin(xf_audio *s, uint32_t end, uint32_t rate,
+                                uint16_t gain, int eligible, int successor) {
+    if (s->cancelled || s->writer-s->reader>=2u || !end || !xf_rate_valid(rate) || gain>32768u) return 0;
+    xf_audio_source *a=&s->sources[s->writer&1u];
+    *a=(xf_audio_source){0};a->id=++s->writer;a->base=s->write_offset;
+    a->end=end;a->rate=rate;a->gain=gain;a->eligible=eligible && end>=rate/2u;a->successor=successor!=0;
+    xf_audio_bind_fade(a,end);
+    return 1;
+}
+static inline uint32_t xf_audio_room(const xf_audio *s) {
+    if (s->cancelled || s->writer==s->reader) return 0;
+    const xf_audio_source *a=&s->sources[(s->writer-1u)&1u];
+    uint32_t used=xf_audio_used(s);
+    if(used>XF_AUDIO_CAP || a->published>a->end) return 0;
+    /* Let B fill all free space, including space freed during the mix. */
+    uint32_t n=XF_AUDIO_CAP-used, limit=a->rate==44100u?XF_A_RUNWAY_FRAMES:XF_AUDIO_CAP-XF_AUDIO_BLOCK;
+    if(a->published-a->consumed>=limit)return 0;
+    if(n>limit-(a->published-a->consumed))n=limit-(a->published-a->consumed);
+    if(n>a->end-a->published)n=a->end-a->published;
+    return n;
+}
+/* Software SC is applied exactly once, including sample 0, before publication.
+ * Entire input is atomic at the call boundary: 0 means retry without advancing.
+ * Copies may wrap, but publication is last; no invented padding samples. */
+/* Normalize packed signed LE codec PCM before applying source Q15 gain. */
+static inline int16_t xf_audio_pcm(const uint8_t *p,uint32_t bits,uint64_t *clips) {
+    if(bits==8u)return (int16_t)((int8_t)*p*256);
+    uint32_t raw=(uint32_t)p[0]|((uint32_t)p[1]<<8);
+    if(bits==16u)return (int16_t)raw;
+    raw|=(uint32_t)p[2]<<16;
+    if(bits==32u)raw|=(uint32_t)p[3]<<24;
+    else if(raw&0x800000u)raw|=0xff000000u;
+    int64_t v=(int32_t)raw;
+    int negative=v<0;
+    if(negative)v=-v;
+    uint32_t shift=bits-16u;
+    v=(v+(1u<<(shift-1u)))>>shift;
+    if(negative)v=-v;
+    if(v>32767 || v< -32768) {
+        if(*clips!=UINT64_MAX)(*clips)++;
+        v=v>32767?32767:-32768;
+    }
+    return (int16_t)v;
+}
+static inline int xf_audio_publish_format(xf_audio *s, int16_t *arena,
+                                  const void *input, uint32_t frames,uint32_t channels,uint32_t bits) {
+    assert(channels==1u || channels==2u);
+    assert(bits==8u || bits==16u || bits==24u || bits==32u);
+    if (!frames || frames>xf_audio_room(s)) return 0;
+    const uint8_t *pcm=input;uint32_t width=bits/8u;
+    xf_audio_source *a=&s->sources[(s->writer-1u)&1u];
+    uint32_t p=s->write_offset;
+    for(uint32_t i=0;i<frames;i++) {
+        arena[2u*p]=xf_sc_sample(xf_audio_pcm(pcm+channels*i*width,bits,&s->saturations),(uint16_t)a->gain);
+        arena[2u*p+1u]=xf_sc_sample(xf_audio_pcm(pcm+(channels*i+channels-1u)*width,bits,&s->saturations),(uint16_t)a->gain);
+        if(++p==XF_AUDIO_CAP)p=0;
+    }
+    s->write_offset=p;s->produced+=frames;a->published+=frames;
+    if(a->id>1u && a->published>=XF_B_READY_FRAMES(a->rate) && s->readiness_seq!=a->id) {
+        const xf_audio_source *previous=&s->sources[(s->writer-2u)&1u];
+        int64_t remaining=s->writer-s->reader==2u?
+            (int64_t)previous->end-previous->consumed-2u*previous->rate:
+            -(int64_t)(2u*previous->rate+a->consumed);
+        s->margin=remaining>INT32_MAX?INT32_MAX:(remaining<INT32_MIN?INT32_MIN:(int32_t)remaining);s->readiness_seq=a->id;
+    }
+    return 1;
+}
+static inline int xf_audio_publish_channels(xf_audio *s,int16_t *arena,const int16_t *pcm,uint32_t frames,uint32_t channels) {
+    return xf_audio_publish_format(s,arena,pcm,frames,channels,16u);
+}
+static inline int xf_audio_publish(xf_audio *s,int16_t *arena,const int16_t *pcm,uint32_t frames) {
+    return xf_audio_publish_format(s,arena,pcm,frames,2u,16u);
+}
+static inline int xf_audio_eof(xf_audio *s) {
+    if(s->cancelled || !s->writer)return 0;
+    xf_audio_source *a=&s->sources[(s->writer-1u)&1u];
+    /* A truncated decoder is never advertised as the declared complete tail. */
+    a->eof=1;
+    int complete=a->published==a->end;
+    if(!complete) {a->end=a->published;a->eligible=0;}
+    return complete;
+}
+static inline void xf_audio_advance(xf_audio *s) {
+    while(s->reader<s->writer) {
+        xf_audio_source *a=xf_audio_current(s);
+        if(a->consumed!=a->end)break;
+        s->reader++;s->joins++;
+        if(s->reader<s->writer) {
+            xf_audio_source *b=xf_audio_current(s);
+            /* Reclaim the B prefix read ahead during the fade only now. */
+            s->reclaimed+=b->consumed;s->read_offset=xf_audio_index(b->base,b->consumed);
+        }
+    }
+}
+/* Late B never plays dry: hold within the fade window until B's first block is ready. */
+static inline uint32_t xf_audio_ready(xf_audio *s, uint32_t wanted) {
+    if(s->cancelled || s->paused || !wanted)return 0;
+    xf_audio_advance(s);
+    if(s->reader==s->writer)return 0;
+    xf_audio_source *a=xf_audio_current(s);
+    if(!s->started) {
+        /* Start with two DMA blocks. The full runway remains the producer limit. */
+        if(a->published<2u*XF_AUDIO_BLOCK && !a->eof)return 0;
+        /* If the whole first song fits, do not launch DMA with a short
+         * runway. The producer can open B without reclaiming any of A. */
+        if(a->eligible && a->eof && (s->writer-s->reader<2u ||
+           s->sources[(s->reader+1u)&1u].published<XF_AUDIO_BLOCK))return 0;
+        s->started=1;
+    }
+    if(a->consumed>=a->published)return 0;
+    uint32_t n=a->published-a->consumed;
+    if(a->eligible && !a->decided) {
+        uint32_t start=a->end-a->fade_frames;
+        if(a->consumed<start) {
+            if(n>start-a->consumed)n=start-a->consumed;
+        } else {
+            xf_audio_source *b=&s->sources[(s->reader+1u)&1u];
+            if(!a->eof || s->writer-s->reader!=2u || b->published<XF_AUDIO_BLOCK) {
+                /* Pin A. Only replay a finite, published slice, even before B
+                 * exists. No slot reservation after the budget runs out. */
+                uint32_t left=XF_HOLD_MAX-a->held;
+                if(n<=a->held)return 0;
+                n-=a->held;
+                if(n>left)n=left;
+            } else {
+                a->decided=1;
+                a->fading=b->rate==a->rate;
+            }
+        }
+    }
+    if(a->fading) {
+        xf_audio_source *b=&s->sources[(s->reader+1u)&1u];
+        if(b->consumed>=b->published)return 0;
+        if(n>b->published-b->consumed)n=b->published-b->consumed;
+    }
+    if(n>wanted)n=wanted;
+    return n;
+}
+/* Credit probe must not decide a late join before a DMA slot is available. */
+static inline uint32_t xf_audio_available(xf_audio *s,uint32_t wanted) {
+    xf_audio_advance(s);
+    xf_audio copy=*s;
+    return xf_audio_ready(&copy,wanted);
+}
+static inline uint32_t xf_audio_render(xf_audio *s, const int16_t *arena,
+                                      int16_t *out, uint32_t wanted) {
+    uint32_t n=xf_audio_ready(s,wanted);
+    if(!n)return 0;
+    xf_audio_source *a=xf_audio_current(s), *b=&s->sources[(s->reader+1u)&1u];
+    int hold=a->eligible && !a->decided && a->consumed>=a->end-a->fade_frames;
+    uint32_t pa=xf_audio_index(a->base,a->consumed+(hold?a->held:0)),pb=0;
+    uint32_t lo=a->mix_rem,hi=a->mix_t;
+    if(a->fading) {
+        pb=xf_audio_index(b->base,b->consumed);
+    }
+    uint32_t both=0;
+    for(uint32_t i=0;i<n;i++) {
+        uint32_t ga=0,gb=0,t=0;
+        if(a->fading){
+            /* Exact floor(i * 32768 / (fade_frames-1)), at most three
+             * subtractions per sample for the 250 ms minimum. */
+            t=hi;
+            lo+=32768u;
+            while(lo>=a->fade_frames-1u){lo-=a->fade_frames-1u;hi++;}
+            ga=xf_sine(32768u-t);gb=xf_sine(t);both|=ga && gb;
+        }
+        for(uint32_t ch=0;ch<2u;ch++) {
+            int16_t v=arena[2u*pa+ch];
+            if(a->fading)v=xf_mix_coeff(v,arena[2u*pb+ch],ga,gb,&s->saturations);
+            out[2u*i+ch]=v;
+        }
+        if(++pa==XF_AUDIO_CAP)pa=0;
+        if(a->fading) {
+            if(++pb==XF_AUDIO_CAP)pb=0;
+        }
+    }
+    xf_audio_heard(s,a,a->bucket);
+    if(hold) {
+        a->held+=n;
+        if(a->held==XF_HOLD_MAX)s->starved=2;
+        return n;
+    }
+    s->starved=0;
+    if(both)xf_audio_heard(s,b,XF_COV_FADED);
+    a->consumed+=n;s->reclaimed+=n;s->read_offset=pa;
+    if(a->fading){
+        b->consumed+=n;s->mixed+=n;a->mix_rem=lo;a->mix_t=hi;
+        if(b->consumed==b->published && a->consumed<a->end)s->starved=1;
+    }
+    uint32_t used=xf_audio_used(s);
+    if(used<s->low_water)s->low_water=used;
+    return n;
+}
+static inline void xf_audio_pause(xf_audio *s,int paused) {s->paused=paused!=0;}
+/* Fence inputs first. Storage stays pinned until downstream/worker ack. */
+static inline void xf_audio_cancel(xf_audio *s) {s->cancelled=1;}
+static inline int xf_audio_cancel_ack(xf_audio *s,uint32_t epoch,int worker_idle,int downstream_flushed) {
+    if(!s->cancelled || epoch==s->epoch || !worker_idle || !downstream_flushed)return 0;
+    xf_audio_init(s,epoch);return 1;
+}
+/* Pool-slot normalization marks: <=32 stock slots may be outstanding. */
+typedef struct {uintptr_t pcm[32];uint32_t next;} xf_audio_marks;
+static inline void xf_audio_mark(xf_audio_marks *m,uintptr_t pcm) {m->pcm[m->next++&31u]=pcm;}
+static inline int xf_audio_take_mark(xf_audio_marks *m,uintptr_t pcm) {
+    for(uint32_t i=0;i<32u;i++)if(m->pcm[i]==pcm && pcm){m->pcm[i]=0;return 1;}
+    return 0;
+}
+/* Hardware headroom is a drained-session policy, never a per-track handover.
+ * Bit 0 = software audio path, bit 1 = software SC with +12 hardware. */
+static inline uint32_t xf_audio_session(uint32_t previous,int enabled,int requested,int sc,int drained) {
+    if(!drained)return previous;
+    return enabled && requested?(sc?3u:1u):0u;
+}
+/* Controller publishes owned selected gains by the same normalized path key
+ * used for trim metadata. The producer copies a gain before its first sample;
+ * later controller publications cannot modify a retained source's coefficient. */
+typedef struct {uint32_t key,gain;} xf_gain_binding;
+typedef struct {xf_gain_binding slots[8];uint32_t next;} xf_gain_bindings;
+static inline void xf_gain_bind(xf_gain_bindings *m,uint32_t key,uint32_t gain) {
+    uint32_t i;
+    for(i=0;i<8u;i++)if(m->slots[i].key==key)break;
+    if(i==8u)i=m->next++&7u;
+    m->slots[i]=(xf_gain_binding){key,gain};
+}
+static inline int xf_gain_find(const xf_gain_bindings *m,uint32_t key,uint32_t *gain) {
+    for(uint32_t i=0;i<8u;i++)if(m->slots[i].key==key && key){*gain=m->slots[i].gain;return 1;}
+    return 0;
+}
+#endif

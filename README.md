@@ -1,0 +1,47 @@
+# ipod-snappy
+
+Snappy patches the original iPod interface and audio player. Hold Select to like a song, browse by Album Artist, or start a station from your own library. The Linux sync tools preserve ratings and merge play history. Everything here builds and tests offline.
+
+| Model | Stock firmware | Snappy | Scope |
+|---|---|---|---|
+| [Video 5.5G](docs/video.md) | 1.3, 64 MB | 0.8.11 | Faster menus and art, new Now Playing layout, crossfade. Album rows and screenshots are test-only. |
+| [Classic 7G](docs/classic.md) | 2.0.5 | 0.7.6 | Menus-only profile with playback and USB tools. Stock performance settings. Final soak pending. |
+| [Mini 2G](docs/mini.md) | 1.4.1 | 0.5.2 | Gapless playback and tools-only build. Experimental XF2 can hang. USB recovery remains unresolved. |
+
+## Before and after
+
+![Video Now Playing before and after, with larger square artwork and aligned track details](docs/images/video.png)
+The comparison shows the layout change. The release also closes the bottom edge of the artwork frame.
+
+![Mini audio measurement at a track boundary, from a 199.5 ms gap to 0 ms](docs/images/mini.png)
+
+## Quick start
+
+Use Linux, Python 3.12 or later, Make, a host C compiler, FFmpeg, libgpod.so.4 and the GNU Arm bare-metal toolchain. The reference builds use arm-none-eabi-gcc 14.2.1. Install the host packages with `python3 -m pip install -r requirements.txt` in your Python environment.
+
+```sh
+scripts/install-hooks.sh
+make test
+```
+
+Supply your own **unmodified** inputs. Set these variables to existing files. The names below are examples. [Check the stock hashes and formats](docs/how-it-works.md) first.
+
+```sh
+export VIDEO_STOCK=local/video-stock.bin
+export MINI_STOCK=local/mini-stock.img
+export CLASSIC_OS=local/classic-os.bin
+export CLASSIC_NOR=local/classic-boot.img
+scripts/build-all.sh
+```
+
+The script creates five images in `build/` and compares them with [the release hashes](firmware/releases.sha256). Each model page also gives a standalone build command. Source and tests live here. Keep your private inputs, baselines and captures in `local/`.
+
+**Do not write these files directly to a device.** A wrong image can prevent boot or destroy your library. The Classic output is a decrypted boot body. This project supplies no installer, firmware, decryption keys or restore images. Keep verified backups and learn recovery before testing. Never use the USB controls during sync.
+
+## Guides
+
+- [Patching and recovery](docs/how-it-works.md) · [Ghidra workflow](docs/reverse-engineering.md)
+- [Sync and data formats](docs/sync.md) · [USB tools](docs/tools.md) · [Release checks](docs/testing.md)
+- [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+
+Independent project. Apple does not sponsor or support these modifications.
