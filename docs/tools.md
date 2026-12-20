@@ -52,6 +52,8 @@ State uses `F7 53`. Screenshot reads 3,960 bytes at `0x103CDC9C` via `F7 52` in 
 
 ### Experimental XF2 and XHNG
 
+The revised supervisor is awaiting supervised hang test. Use [the offline image check](mini.md#supervised-fault-injection--xhng) to verify the experimental file without connecting a player. It exits before any input or fault request.
+
 Use only with manual recovery available and someone watching the Mini. Read `python3 tools/mini/mini_xf2_arm.py status` first. XF2S must show the expected test protocol, unarmed idle Main and no pending request. The tools-only image does not implement this protocol.
 
-`mini_xf2_hang_test.py KIND` deliberately stalls one subsystem. Choose one case per supervised run. The runner records the original USB generation, requests ARME and requires an armed response before sending one XHNG. Cases are 1 for masked IRQ, 2 for worker wait, 3 for decoder, 4 for USB and 0x12 for coprocessor sleep. Allow 60 seconds for recovery. A pass requires a new enumeration, matching retained fault, unarmed state and idle Main. On failure stop, preserve evidence and use [manual recovery](how-it-works.md#usb-and-recovery). Self-reset works but USB re-attachment remains unresolved. No unattended runs.
+`mini_xf2_hang_test.py KIND` deliberately stalls one subsystem. Choose one case per supervised run. The runner records the original USB generation, requests ARME and requires an armed response before sending one XHNG. Cases are 1 for masked IRQ, 2 for worker wait, 3 for decoder, 4 for USB and 0x12 for coprocessor sleep. Allow 60 seconds for recovery. A pass requires a new enumeration, matching retained fault, unarmed state and idle Main. On failure stop, preserve evidence and use [manual recovery](how-it-works.md#usb-and-recovery). The previous reset did not establish reliable USB reattachment. Recovery with the stock REBT dispatcher is unverified. No unattended runs.

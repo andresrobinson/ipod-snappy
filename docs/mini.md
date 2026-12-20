@@ -614,7 +614,7 @@ Track telemetry is limited. This image cannot arm XF2.
 
 ### What you see
 
-The test build separates decoding, buffering and rendering. It can hang.
+**Status — awaiting supervised hang test.** The test build separates decoding, buffering and rendering. It can hang.
 
 ### What the stock firmware does
 
@@ -671,7 +671,7 @@ The supervisor uses independent three-second deadlines. Removing USB power cance
 
 ### Risks and limits
 
-Self-reset has been observed. USB reattachment remains unresolved. Do not run unattended.
+An earlier supervisor reset the player but USB reattachment remained unresolved. The revised reset path has only been checked offline. Do not run unattended.
 
 ## Supervised fault injection · XHNG
 
@@ -686,6 +686,16 @@ The SCSI call at `0x0A7984` normally has no deliberate hang command.
 ### What Snappy changes
 
 `gapless.c:hook_scsi_exec` accepts a single pending case when armed. `xfade2_watch.h:xf2_trip` records the cause and clears authorization. The shared table gives the XF2 SCSI entry.
+
+The supervisor now uses the same `STOCK_REBOOT` dispatcher at `0x000F74` as REBT. The old path wrote the reset register and could restart the resident OS at address zero while hardware reset was pending. The new path masks interrupts, saves the fault and clears authorization before calling stock. The stock dispatcher selects the reset sequence by chip ID. If it returns, the linked image waits at `0x34294C`. There is no jump to zero.
+
+Check the candidate without opening USB.
+
+```sh
+python3 tools/mini/mini_xf2_hang_test.py --check-image build/mini/xf2/image.img
+```
+
+The expected SHA-256 is `37b14d08cd1f7daf08aad43aed459b3255ed8e8ccba6cc99d513c191b04a2ff2`. This checks a local file only. It cannot identify the running image or authorize a hardware test.
 
 ### Settings / defaults
 

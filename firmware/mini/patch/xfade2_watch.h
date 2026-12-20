@@ -51,10 +51,10 @@ __attribute__((noreturn,noinline)) void xf2_trip(unsigned cause) {
     xf2_host_irq_save();
     XF2_PLAY = XF2_FAULT_TAG | cause;
     g_xf2_host_state = XF2_HOST_IDLE;
-    XF_REG(0x60006004u)=4;
-    /* If execution continues, enter the OSOS reset vector once. */
-    __asm__ volatile("mov pc,#0");
-    __builtin_unreachable();
+    /* Same chip detection and bounded IRAM reset sequence as F7 42 REBT.
+     * Never restart the resident OSOS while the reset is pending. */
+    STOCK_REBOOT();
+    for (;;) {}
 }
 
 /* Sample TIMER1 even before ARME. Chain every returning IRQ, including

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Supervised Stage 1, one intentional hang per invocation."""
+"""Check a local XF2 reset image or run one supervised hang test."""
 import argparse
+import hashlib
 from concurrent.futures import Future
 from pathlib import Path
 import sys
@@ -10,6 +11,7 @@ import time
 import ipod_ctl as ctl
 import mini_xf2_arm as xf
 
+XF2_SHA256 = '37b14d08cd1f7daf08aad43aed459b3255ed8e8ccba6cc99d513c191b04a2ff2'
 TYPES = {1: 'IRQ mask', 2: 'worker wait', 3: 'decoder', 4: 'USB', 0x12: 'COP sleep'}
 MANUAL = ('No retry. Unlock Hold, then hold Menu + Select until the Apple logo appears. '
           'For Disk Mode immediately hold Select + Play/Pause until Disk Mode appears.')
@@ -120,9 +122,20 @@ def inject(kind, original, sg):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('kind', type=lambda value: int(value, 0), choices=TYPES,
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--check-image', type=Path, metavar='FILE',
+                        help='Verify the experimental image offline and exit without USB access')
+    action.add_argument('kind', nargs='?', type=lambda value: int(value, 0), choices=TYPES,
                         help='1 IRQ mask, 2 worker, 3 decoder, 4 USB, 0x12 COP sleep')
-    kind = parser.parse_args().kind
+    args = parser.parse_args()
+    if args.check_image is not None:
+        with args.check_image.open('rb') as image:
+            digest = hashlib.file_digest(image, 'sha256').hexdigest()
+        if digest != XF2_SHA256:
+            parser.error(f'XF2 image SHA-256 mismatch ({digest})')
+        print(f'XF2 image SHA-256 matches {digest}')
+        return 0
+    kind = args.kind
     try:
         original, sg = bounded(arm, 10)
         print(f'Armed. Injecting {TYPES[kind]} once. Recovery timeout 60 s.', flush=True)

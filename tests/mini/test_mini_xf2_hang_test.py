@@ -76,3 +76,21 @@ class HangTest(unittest.TestCase):
         with self.assertRaises(OSError):
             h.inject(1, 'old', 'sg')
         self.send.assert_called_once()
+
+
+def test_offline_image_check(tmp_path, monkeypatch):
+    import pytest
+
+    image = tmp_path / "candidate.img"
+    image.write_bytes(b"synthetic")
+    monkeypatch.setattr(sys, "argv", ["test", "--check-image", str(image)])
+    monkeypatch.setattr(h, "arm", lambda: pytest.fail("unexpected USB access"))
+    with pytest.raises(SystemExit) as error:
+        h.main()
+    assert error.value.code == 2
+    monkeypatch.setattr(h, "XF2_SHA256", h.hashlib.sha256(image.read_bytes()).hexdigest())
+    assert h.main() == 0
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "3"])
+    with pytest.raises(SystemExit) as error:
+        h.main()
+    assert error.value.code == 2

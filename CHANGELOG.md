@@ -12,5 +12,7 @@
 
 ## Mini 0.5.2
 
+The release and tools-only images are unchanged by the separate [experimental supervisor reset](docs/mini.md#supervised-fault-injection--xhng).
+
 - Join compatible tracks without draining the audio queue. Restore the first ALAC packet.
 - Add Album Artist browsing, synchronized title scrolling, faster slides and a separate tools-only build.
