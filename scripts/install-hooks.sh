@@ -2,19 +2,31 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 mkdir -p local
-hook=$(git rev-parse --git-path hooks/pre-commit)
-case "$hook" in
-  .git/hooks/pre-commit|"$PWD/.git/hooks/pre-commit") ;;
-  *) echo "Custom hooks directory. Install the privacy check there manually." >&2; exit 1 ;;
+hooks=$(git rev-parse --git-path hooks)
+case "$hooks" in
+  .git/hooks|"$PWD/.git/hooks") ;;
+  *) echo "Custom hooks directory. Install the privacy and docs checks there manually." >&2; exit 1 ;;
 esac
-if [ -e "$hook" ] && ! grep -q '^# ipod-snappy privacy hook$' "$hook"; then
-    echo "Existing pre-commit hook left intact." >&2
-    exit 1
-fi
-mkdir -p "$(dirname "$hook")"
-cat > "$hook" <<'HOOK'
+for name in pre-commit commit-msg; do
+    hook="$hooks/$name"
+    if [ -L "$hook" ] || { [ -e "$hook" ] &&
+        ! grep -qx '# ipod-snappy docs hook' "$hook" &&
+        ! { [ "$name" = pre-commit ] && grep -qx '# ipod-snappy privacy hook' "$hook"; }; }; then
+        echo "Existing $name hook left intact." >&2
+        exit 1
+    fi
+done
+mkdir -p "$hooks"
+cat > "$hooks/pre-commit" <<'HOOK'
 #!/usr/bin/env sh
-# ipod-snappy privacy hook
-exec python3 scripts/privacy_check.py
+# ipod-snappy docs hook
+set -e
+python3 scripts/privacy_check.py
+python3 scripts/docs_check.py --pre-commit
 HOOK
-chmod +x "$hook"
+cat > "$hooks/commit-msg" <<'HOOK'
+#!/usr/bin/env sh
+# ipod-snappy docs hook
+exec python3 scripts/docs_check.py --commit-msg "$1"
+HOOK
+chmod +x "$hooks/pre-commit" "$hooks/commit-msg"

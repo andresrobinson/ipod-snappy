@@ -1,0 +1,34 @@
+name: Checks
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    container: python:3.12-bookworm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check documentation per commit
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TIP: ${{ github.event.pull_request.head.sha || github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            BASE="refs/remotes/origin/$DEFAULT_BRANCH"
+          fi
+          python3 scripts/docs_check.py --range "$BASE..$TIP"
+      - name: Check privacy with generic patterns
+        run: python3 scripts/privacy_check.py
+      - name: Install host dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ffmpeg libgpod4
+          python3 -m pip install -r requirements.txt
+      - run: make test

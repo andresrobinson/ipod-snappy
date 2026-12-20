@@ -2,6 +2,28 @@
 
 Make changes here. **Every change updates the relevant page under docs/ and CHANGELOG.md.** Group notes by model and release version. Keep development status in the model page. Explain each stock site, replacement, default, failure mode and recovery path.
 
+## Docs freshness
+
+Run `scripts/install-hooks.sh` after cloning or updating the hooks. Stage documentation with the change. The minimum checks apply to each commit, including removals and both sides of a rename.
+
+| Changed paths | Update in the same commit |
+|---|---|
+| `firmware/<model>/`, `tools/<model>/`, `tests/<model>/` | `docs/<model>.md` for each model and `CHANGELOG.md` |
+| `sync/` or `tests/sync/` | `docs/sync.md` and `CHANGELOG.md` |
+| Shared files under `tools/` | `docs/tools.md` |
+| `scripts/` | This guide or the relevant Markdown page under `docs/` |
+| `firmware/releases.sha256` | Update the [output table](README.md#build-output-hashes) or the affected model page with the output path, version and full SHA-256 on one table row. Remove obsolete rows. |
+
+Run `python3 scripts/docs_check.py` to check the index. Pre-commit blocks privacy findings and previews missing docs. Git supplies the message later, so commit-msg repeats the docs check and blocks omissions. CI runs the generic privacy rules without a private list and checks each commit independently. For merges it checks changes that differ from every parent. Reproduce a range with `python3 scripts/docs_check.py --range origin/main..HEAD`. A later documentation commit cannot fix an earlier omission in that range.
+
+Only in the rare case of a pure refactor with unchanged behavior, put one trailer in the final paragraph after a blank line. Explain why the docs still apply.
+
+```text
+Docs-Not-Needed: Renamed a local variable without changing the calculation.
+```
+
+A blank reason fails. Reviewers should check the justification. This exception never waives privacy or release hash checks.
+
 ## Review and testing
 
 Follow the [development process](docs/setup.md#who-does-what). Trace the stock path first. Include the relevant docs and CHANGELOG entry with the patch. Run the privacy check on the staged change, including new files. Have a different model review the work before any device test. Run the offline checks and verify the build twice. The owner must approve each flash.

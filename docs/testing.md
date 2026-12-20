@@ -2,7 +2,7 @@
 
 ## Offline first
 
-Run `make test` from the repository root. If pytest is missing, activate your Python environment and run `python3 -m pip install -r requirements.txt`. Pytest uses a temporary tree below `build/`. The suite exercises synthetic databases through libgpod, playlist selection and serialization, metadata preservation, sample-rate conversion, gapless parsing, simulated UI navigation, the Mini mixer and hang runner, firmware packing and privacy rules. The host C tests compile the same headers used by the payload. No connected player or stock firmware is required.
+Run `make test` from the repository root. If pytest is missing, activate your Python environment and run `python3 -m pip install -r requirements.txt`. Pytest uses a temporary tree below `build/`. The suite exercises synthetic databases through libgpod, playlist selection and serialization, metadata preservation, sample-rate conversion, gapless parsing, simulated UI navigation, the Mini mixer and hang runner, firmware packing, privacy rules and [documentation checks](../CONTRIBUTING.md#docs-freshness). The host C tests compile the same headers used by the payload. No connected player or stock firmware is required.
 
 With verified [inputs](how-it-works.md), run `scripts/build-all.sh` twice. Compare all five SHA-256 values with `firmware/releases.sha256`. For a new release compare expected changes against a separate rebuild. Inspect changed directory lengths, section sums, payload and writable memory bounds. On Classic, confirm both decompression checks, linked symbol checks, interrupt veneers and unused boot space. Refuse an unexpected difference even if the image boots.
 
