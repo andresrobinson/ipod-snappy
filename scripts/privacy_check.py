@@ -1,5 +1,6 @@
 """Check the Git index and tracked working files without printing matched data."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -25,7 +26,13 @@ def findings(path, data, terms):
         yield 1, "firmware or raw binary extension"
     png = (path.endswith(".png") and data.startswith(b"\x89PNG\r\n\x1a\n")
            and data.endswith(b"IEND\xaeB\x60\x82"))
-    if len(data) >= 65536 and not png and (b"\0" in data or not is_text(data)):
+    # Only the reviewed, metadata-free bench photo passes the size rule.
+    bench_photo = (
+        path == "docs/images/setup.jpg"
+        and hashlib.sha256(data).hexdigest()
+        == "4e1c8d53de6aa20288452491af4ef090e69f2c3dc05a2621a5f066c6243f2c5e"
+    )
+    if len(data) >= 65536 and not (png or bench_photo) and (b"\0" in data or not is_text(data)):
         yield 1, "large binary"
     # Check stand-alone headers and the PortalPlayer partition directory.
     for offset in (0, 0x100, 0x200, 0x4200, 0x4204):

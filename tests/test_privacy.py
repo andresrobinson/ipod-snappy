@@ -33,3 +33,12 @@ def test_index_and_worktree_are_both_checked(tmp_path):
     assert run(sys.executable, script).returncode == 0
     sample.write_text("hidden-value")
     assert run(sys.executable, script).returncode == 1
+
+
+def test_only_reviewed_bench_photo_passes_size_rule():
+    path = "docs/images/setup.jpg"
+    photo = (Path(__file__).resolve().parents[1] / path).read_bytes()
+    assert not list(findings(path, photo, set()))
+    assert (1, "large binary") in findings(path, photo + b"x", set())
+    assert (1, "large binary") in findings("other.jpg", photo, set())
+    assert (1, "private term") in findings(path, photo, {b"jfif"})

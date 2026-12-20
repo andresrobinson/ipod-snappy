@@ -1,5 +1,10 @@
 # Release notes
 
+## Documentation
+
+- Add the [bench photo and development process](docs/setup.md). Document independent review, device audits and measured release checks.
+- Allow the reviewed bench JPEG by path and digest in the privacy checker’s size rule.
+
 ## Video 0.8.11
 
 - Close the lower edge of the Now Playing artwork frame. Keep the picture at 136 × 136 and the time controls in place.

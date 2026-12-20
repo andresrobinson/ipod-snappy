@@ -10,6 +10,10 @@
 >
 > Read it, learn from it, borrow ideas. Don't point it at an iPod you can't afford to lose.
 
+[How we built and tested Snappy](docs/setup.md) on three iPods with one Ubuntu desktop.
+
+![Three iPods connected to a Zoom LiveTrak L6 beneath an overhead webcam](docs/images/setup.jpg)
+
 Snappy patches the original iPod interface and audio player. Hold Select to like a song, browse by Album Artist, or start a station from your own library. The Linux sync tools preserve ratings and merge play history. Everything here builds and tests offline.
 
 | Model | Stock firmware | Snappy | Scope |
