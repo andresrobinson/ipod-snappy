@@ -29,6 +29,12 @@ Run `firmware/video/build.sh` with [VIDEO_STOCK](how-it-works.md). Compare both 
 
 The [patcher](../firmware/video/patch/apply_patch.py) grows the PortalPlayer OS from `0x735A00` to `0x755A00`. The extra 128 KiB holds the linked [code](../firmware/video/patch/snappy.c) and constants. Add `0x4600` to a site for its file position. Tables show hexadecimal words, branch targets and pointer destinations. BL calls a hook. B transfers control without setting a return address. Test lines give the replacement and entry for albpl11 when linking moves a hook. The release changes 154 sites and albpl11 changes 163.
 
+### Screen gallery
+
+![Main, Music, Settings, Liked, Recently Added, artist albums, Daily Mixes, Top Songs and On Repeat](images/video-screens.png)
+
+These framebuffer captures come from the albpl10 test sweep. The Albums comparison also uses that sweep. Cover rows and the extra playlist shortcuts are test features. The Options example comes from the four-action Radio check.
+
 ### Measurement notes
 
 These are earlier hardware comparisons. They cover different libraries and patch combinations. They do not benchmark the current image as a whole.
@@ -37,6 +43,14 @@ These are earlier hardware comparisons. They cover different libraries and patch
 - **Slides** comes from *Menu benchmarks*, §2, Main → Music on a flash-backed 64 MB Video. The profiler timed button release through the last LCD update before idle with a 1 MHz clock. Each transition had 18–20 samples.
 - **Library** comes from the Video 0.4.0 changelog, Faster library browsing and track starts. It compares menu opens and queue selections on 6,988 songs, 585 albums and 313 artists. The reported deltas use unrounded timings.
 - **Scroll** comes from the Video changelog’s Liked scrolling test during playback. The steady run counted list frames without USB polling.
+
+![Warm and cold menu opens and three large-queue starts in seconds](images/video-results.png)
+
+The Library comparison above supplies both panels.
+
+![Uncached art took 690 then 143 ms. Main to Music ran at 32.8 then 41.9 fps.](images/video-display.png)
+
+The upper panel uses Art. The lower panel uses Slides with all three animation patches.
 
 ## Startup and About
 
@@ -485,6 +499,8 @@ Missing artists or years can change group boundaries and order.
 
 Main opens a list of the newest albums.
 
+[See Recently Added in the middle of the screen gallery.](#screen-gallery)
+
 ### What the stock firmware does
 
 Resource lookup at `0x21F254` supplies Main. The Albums query at `0x09DEB0` normally returns library order.
@@ -510,6 +526,10 @@ Reimporting files can change their added dates.
 ### What you see
 
 Hold Select on a song or Now Playing for Like, Browse Artist, Browse Album and Start Radio.
+
+![On-The-Go instructions before and the song Options popup after](images/video-options.png)
+
+The left screen explains the original hold gesture. The right screen shows its replacement on a liked track.
 
 ### What the stock firmware does
 
@@ -585,6 +605,8 @@ Small libraries can yield short or repetitive stations.
 ### What you see
 
 Music → Liked follows the current ratings.
+
+[See the Liked list in the second row of the gallery.](#screen-gallery)
 
 ### What the stock firmware does
 
@@ -680,6 +702,8 @@ Existing saved lists remain a separate [sync concern](sync.md).
 
 Music hides Compilations and offers optional categories.
 
+![Music before and after, with Liked below Songs](images/video-music.png)
+
 ### What the stock firmware does
 
 The query at `0x0D0C24` couples compilation grouping to the visible preference.
@@ -748,6 +772,8 @@ A hidden item still exists. Reset can discard custom choices.
 ### What you see
 
 Playback, Display, Menus and General organize the controls.
+
+[See Settings at the top right of the gallery.](#screen-gallery)
 
 ### What the stock firmware does
 
@@ -1035,6 +1061,8 @@ The ring overwrites older events. It cannot prove that sound remained continuous
 
 Albums shows artwork and artist names alongside titles.
 
+![Text rows before and rows with covers and artists after](images/video-albums.png)
+
 ### What the stock firmware does
 
 The stock list binds text rows at `0x677384` and selects by visible index at `0x1E8E38`.
@@ -1068,6 +1096,8 @@ A translation error can select a neighboring album.
 ### What you see
 
 Generated playlists open directly from Main.
+
+[See Main, Daily Mixes, Top Songs and On Repeat in the gallery.](#screen-gallery)
 
 ### What the stock firmware does
 

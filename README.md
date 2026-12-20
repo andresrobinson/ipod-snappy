@@ -25,6 +25,8 @@ The comparison shows the layout change. The release also closes the bottom edge 
 
 ![Mini audio measurement at a track boundary, from a 199.5 ms gap to 0 ms](docs/images/mini.png)
 
+[More screenshots](docs/video.md#screen-gallery) · [Classic menus](docs/classic.md#music-menu-cleanup) · [Mini playback](docs/mini.md#now-playing--nowplaying)
+
 ## Quick start
 
 Use Linux, Python 3.12 or later, Make, a host C compiler, FFmpeg, libgpod.so.4 and the GNU Arm bare-metal toolchain. The reference builds use arm-none-eabi-gcc 14.2.1. Install the host packages with `python3 -m pip install -r requirements.txt` in your Python environment.

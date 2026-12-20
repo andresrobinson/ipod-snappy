@@ -70,6 +70,10 @@ A larger payload can overlap the next boot structure. Recheck placement after li
 
 Compilations disappears as a separate row. Its albums stay grouped. Display retains Backlight and Brightness.
 
+![Classic Music before and after, with Liked replacing Genius Mixes in the list](images/classic-music.png)
+
+Both menu comparisons use stock captures and the 0.7.1 UI sweep. The preview panes were blank at capture time.
+
 ### What the stock firmware does
 
 The predicate at `0x1EE008` consults a preference. Independent loops count, load, label and reset the rows.
@@ -216,6 +220,10 @@ Check both reset scopes. Name resolution must fall back for unrelated screens.
 
 A long Select opens song actions on Now Playing and song lists. Like changes to Unlike for a five-star song.
 
+![Song options, the Liked track list and Recently Added albums](images/classic-screens.png)
+
+From left to right, the bundle check shows Start Radio and the 0.7.1 sweep shows Liked and Recently Added.
+
 ### What the stock firmware does
 
 The threshold at `0x117438` governs the gesture. Lists and Now Playing commit ratings through separate handlers.
@@ -292,6 +300,8 @@ Removing a Like changes the current result. Check the highlight before the next 
 ### What you see
 
 A Main shortcut starts shuffled playback of the same five-star set.
+
+![Classic Main before and after, with Shuffle Liked and Recently Added](images/classic-main.png)
 
 ### What the stock firmware does
 

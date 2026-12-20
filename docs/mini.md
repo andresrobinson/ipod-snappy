@@ -28,6 +28,12 @@ The [patcher](../firmware/mini/patch/apply_patch.py) checks PortalPlayer OS word
 
 Measurements below identify earlier hardware runs by release. Code limits and build sizes describe the implementation. They do not establish playback quality.
 
+The screen pairs compare the stock interface on tools-only firmware with 0.5.2 release frames. The songs and queue lengths differ.
+
+![Warm menu timings and the measured gap between two AAC files](images/mini-results.png)
+
+Menu times come from the Mini 0.5.2 changelog’s warm settled sweep of 7,022 tracks. The dropout comes from the split-tone recording described below. These were separate tests.
+
 ## Continuous playback · gapless
 
 ### What you see
@@ -138,6 +144,8 @@ The substitution depends on the supplied resource revision.
 ### What you see
 
 Title, artist and album scroll together. A liked song shows a star.
+
+![Two metadata lines before and three lines plus a star after](images/mini-playing.png)
 
 ### What the stock firmware does
 
@@ -340,6 +348,8 @@ Unliking a song can change the current row. Recheck before another action.
 ### What you see
 
 Main starts a shuffled queue of five-star songs.
+
+![Mini Main before and after, with Shuffle Liked and Recently Added](images/mini-main.png)
 
 ### What the stock firmware does
 
