@@ -2,7 +2,28 @@
 
 Use Linux with libgpod.so.4, FFmpeg with soxr, Mutagen and Pillow. The ctypes track layout assumes the tested 64-bit libgpod ABI. Use a disposable copy of the mounted filesystem for the first run. Include Device, iTunes, Music, Artwork and Snappy under `iPod_Control`. A database alone cannot exercise the file and identity checks.
 
-## Prepare the cache
+## 1. Freeze the inputs
+
+Close other library managers. Keep a matched backup of the source, master Likes, host baselines and player volume. Set `MUSIC_SOURCE` to the source directory and `MOUNT` to the root of the disposable copy. Keep the export destination separate. Run from the repository root. Keep all generated data private.
+
+```mermaid
+flowchart TD
+    A[Back up volume and host state] --> B[Export cache and manifest]
+    B --> C[Compare device and master Likes]
+    C --> D{Conflicts or new ratings?}
+    D -->|Yes| E[Review merge and export to a fresh directory]
+    E --> C
+    D -->|No| F[Dry-run matching and history merge]
+    F --> G{Counts and proposed changes correct?}
+    G -->|No| H[Stop and reconcile data]
+    G -->|Yes| I[Back up metadata and write reviewed plan]
+    I --> J[Reparse database and audit]
+    J --> K{Repeat preview clean?}
+    K -->|No| H
+    K -->|Yes| L[Unmount and eject]
+```
+
+## 2. Prepare the cache
 
 ```sh
 python3 sync/export_manifest.py --source "$MUSIC_SOURCE" --out local/library
@@ -12,7 +33,7 @@ Use a fresh destination outside the source. Supply `--liked-tsv local/liked.tsv`
 
 The exporter creates no listening history or loudness measurements. Without a Likes file it marks every exported track unliked. **Do not use that as an authoritative replacement for an existing library.** Merge your ratings first. Use `--no-soundcheck` when the manifest lacks measured gain.
 
-## Manifest contract
+## 3. Inspect the manifest
 
 UTF-8 JSON contains `schema_version` 2, a `tracks` array and optional `playlists`. Version 1 is accepted for older libraries. A minimal example for a tagged cache follows.
 
@@ -34,7 +55,20 @@ UTF-8 JSON contains `schema_version` 2, a `tracks` array and optional `playlists
 
 Paths are relative to the source or cache. Use unique NFC paths without parent traversal. Optional fields include `sort_artist`, `sort_albumartist`, `date_added`, `soundcheck`, `play_count`, `last_played`, `plays_last_30d` and `plays_by_year` (year strings mapped to counts). Supply UTC timestamps with a timezone. The rating must agree with the Boolean Like flag. Only 100 means liked. An explicit VGM array requests that playlist in cache-path order. Omit it to leave that playlist alone.
 
-## Preview and audit
+## 4. Reconcile ratings before writing
+
+For an existing library, compare the player against the export and the saved baseline. With a master TSV, preview the three-way merge first.
+
+```sh
+python3 sync/pull_likes.py --mount "$MOUNT" \
+  --manifest local/library/manifest.json --master-liked-tsv local/liked.tsv
+```
+
+Review both additions and removals. Stop on an ambiguous match or baseline disagreement. Only after review, repeat with `--apply` to update the host master. Export again with `--liked-tsv` into a fresh directory. Use the new paths throughout the remaining steps. See [ratings and play history](#ratings-and-play-history) for the merge rules.
+
+## 5. Preview the exact write
+
+This example assumes the reviewed export is at `local/library`.
 
 ```sh
 python3 sync/pull_likes.py --mount "$MOUNT" --manifest local/library/manifest.json
@@ -43,11 +77,23 @@ python3 sync/sync_ipod.py --device video --mount "$MOUNT" \
   --no-soundcheck --artwork --dry-run
 ```
 
-1. Choose `video`, `classic` or `mini` explicitly. Omit artwork on Mini. Run with `--audit-sample-rates` to check rates independently. Inspect every unmatched file, duplicate, planned addition, rating and history change. Close other library managers.
-2. Back up the full volume and matching host state. The writer also saves verified backups under `local/backups`. These cover metadata and selected side files. They do not replace a music backup. Normal sync backs up and removes On-The-Go lists. Removing Loved requires `--remove-loved-playlist`.
-3. To write, remove `--dry-run` only after review. Supply the exact reviewed counts via `--expect-host-like-additions N` and `--expect-playcount-tracks N` for nonzero changes. A count mismatch stops the write. Avoid `--prune` unless you intend to remove unmatched tracks and duplicates. Above 1%, pruning also requires the exact count and a single matching album artist. Moved files go under Snappy/pruned on the device.
-4. The writer matches existing records, updates metadata in place, copies new files, writes gapless timing and optionally attaches thumbnails. It reparses the database and audits protected values. Classic needs a valid FireWireGUID for Hash58 signing. Do not substitute another device's identity. Use `--artwork-only` for a separate art repair or `--replace-only` for rate correction.
-5. Repeat the preview and Likes audit. Investigate unexplained changes before ejecting. If interrupted, preserve the failure state and restore the matching device and host backups together. Never delete a pending transaction marker just to make the next run proceed.
+Choose `video`, `classic` or `mini` explicitly. Omit artwork on Mini. Run with `--audit-sample-rates` to check rates independently. Inspect every unmatched file, duplicate, planned addition, rating and history change. Close other library managers.
+
+## 6. Check backups and authorize changes
+
+Back up the full volume and matching host state. The writer also saves verified backups under `local/backups`. These cover metadata and selected side files. They do not replace a music backup. Normal sync backs up and removes On-The-Go lists. Removing Loved requires `--remove-loved-playlist`.
+
+To write, remove `--dry-run` only after review. Supply the exact reviewed counts via `--expect-host-like-additions N` and `--expect-playcount-tracks N` for nonzero changes. A count mismatch stops the write. Avoid `--prune` unless you intend to remove unmatched tracks and duplicates. Above 1%, pruning also requires the exact count and a single matching album artist. Moved files go under Snappy/pruned on the device.
+
+## 7. Follow the write and verification
+
+The writer matches existing records, updates metadata in place, copies new files, writes gapless timing and optionally attaches thumbnails. It reparses the database and audits protected values. Classic needs a valid FireWireGUID for Hash58 signing. Do not substitute another device's identity. Use `--artwork-only` for a separate art repair or `--replace-only` for rate correction.
+
+## 8. Audit and eject
+
+Repeat the preview and Likes audit. Investigate unexplained changes before ejecting. If interrupted, preserve the failure state and restore the matching device and host backups together. Never delete a pending transaction marker just to make the next run proceed.
+
+Confirm the expected track count, album grouping, art, generated playlists and newest ratings. A repeat preview should not import the same plays twice. Keep the backup until those checks pass. Close readers, unmount cleanly and eject only after pending writes finish.
 
 ## Ratings and play history
 

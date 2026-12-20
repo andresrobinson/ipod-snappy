@@ -11,22 +11,108 @@ The paths come from environment variables. SHA-256 covers every byte, including 
 | CLASSIC_OS | Decrypted Classic operating system | `178923a733182575dbdc9b874ff041ef218fc72a5cde76a4640783f5fff15b25` |
 | CLASSIC_NOR | Decrypted 128 KiB Classic boot IMG1 | `3105dbaf13b73834871c2c6fa7fae7ade5378b00ecb13d9761033fbf2d24501a` |
 
-## Two build paths
+## Build pipeline
 
-The [PortalPlayer parser](../firmware/fw_tool.py) reads 40-byte little-endian entries at file offset `0x4200`. Add `0x200` to the device offset to find each section. The four-character IDs appear reversed on disk. The OS entry points to executable code. The other entries include resources and an updater. The checksum is the sum of section bytes modulo 2³².
+```mermaid
+flowchart LR
+    A[Your stock files] --> B{Stock SHA-256 matches?}
+    B -->|No| X[Stop]
+    B -->|Yes| C[Link hooks and check sites]
+    C --> D[Apply patches and repack]
+    D --> E[Local image or boot body]
+    E --> F{Release SHA-256 matches?}
+    F -->|No| X
+    F -->|Yes| G[Reproducible output]
+```
 
-For [Video](video.md) and [Mini](mini.md), GCC builds freestanding ARM7TDMI code. A linker script fixes code addresses and reserves writable memory. The patcher reads symbol addresses from the ELF, verifies the original words, appends the payload and updates the directory. The OS length is sector aligned. The Mini repacker trims unused partition padding. Video moves the following sections forward in a fixed-size partition.
+[build-all.sh](../scripts/build-all.sh) runs the three builders and checks [five output hashes](../firmware/releases.sha256). Keep assertions enabled. A matching output proves byte identity only. The script does not install firmware. The experimental Mini XF2 build is separate.
 
-[Classic](classic.md) uses a different boot path. The builder extracts selected Settings records from the supplied OS, links an overlay and compresses it with the runtime hooks. It repacks the boot firmware volume. The loader applies address-checked changes in memory. The output excludes the IMG1 header. A partition writer for the other two models cannot install it.
+## Containers
 
-## Reading the code
+### Video 5.5G and Mini 2G
 
-A word edit changes a constant or an instruction. A hook redirects a call or a function pointer. An ARM branch encodes a signed word displacement relative to the instruction address plus eight. A branch with link also sets the return address. A trampoline saves the required registers, replays displaced work and resumes at the first untouched instruction. Thumb entry points on Classic need the correct mode and calling convention.
+The [PortalPlayer v3 parser](../firmware/fw_tool.py) reads a directory at file offset `0x4200`. Each little-endian entry occupies 40 bytes. The type and reversed four-character ID come first. Add `0x200` to the device offset at entry + `0x0C` for the file position. Length is at + `0x10`, entry offset at + `0x18` and checksum at + `0x1C`. Sum section bytes modulo 2³². OS lengths round up to 512-byte sectors.
 
-Check the original operation, its callers and the return value together. A sound replacement can still corrupt state if an interrupt sees half-written data or a second processor reads stale cache lines. Startup code must initialize writable state before any callback uses it.
+| Input | Stock layout | Repacking |
+|---|---|---|
+| [Video](video.md) | OS at `0x4600`, length `0x735A00`. Resources at `0x73A200`. Updater at `0xC3A400`. | Add `0x20000` bytes. Move resources to `0x75A200` and updater to `0xC5A400`. Keep partition size fixed. |
+| [Mini](mini.md) | OS at `0x4600`, length `0x33EC40`. Updater at `0x34F800`. | Align code at OS offset `0x33F000`. Release and tools fit before the updater. XF2 needs more room. The repacker trims unused trailing partition space and adjusts placement when necessary. |
+
+Both builders compile freestanding ARM7TDMI code. The linker fixes executable addresses and reserves writable state. The patcher reads the ELF symbol map, checks stock words, writes calls and pointers, appends the binary and updates the directory. A branch site in the model guides uses the OS coordinate system. The directory uses file positions.
+
+### Classic 7G
+
+[Classic](classic.md) needs a decrypted OS for site checks and resource extraction plus a decrypted boot IMG1. The 128 KiB IMG1 has a 2,048-byte header and a 129,024-byte body. The [builder](../firmware/classic/scripts/builder.py) repacks its EFI volume around the Bds boot path. It builds the Settings overlay from the supplied OS.
+
+The payload includes triples of OS offset, expected word and replacement. A zero offset ends the table. LZSS uses a 12-bit distance and a 4-bit length code. Canonical Huffman coding packs two code lengths per byte. The host checks the decoded payload. The stub stages it in internal RAM. The loader checks and applies the edits in memory. The release digest covers the decrypted body alone. It is not a complete NOR image.
+
+## How a hook returns
+
+```mermaid
+flowchart TD
+    A[Stock caller] --> B{Edited site}
+    B -->|BL| C[Save return address]
+    B -->|B or pointer| D[Enter replacement or trampoline]
+    C --> D
+    D --> E[Preserve live registers and flags as needed]
+    E --> F{Use original behavior?}
+    F -->|Yes| G[Replay displaced work or call native routine]
+    F -->|No| H[Supply replacement result]
+    G --> I[Restore caller state]
+    H --> I
+    I --> J[Resume native code]
+```
+
+A constant edit needs no hook. An ARM branch encodes a signed displacement in words from the site plus eight bytes. BL sets the link register to the next instruction. B leaves it alone. A callback pointer can be absolute or relative to a table base. The Mini Now Playing slot at `0x2633C` stores the destination minus `0x26318`.
+
+A trampoline is a small block of code between the original site and its destination. It can bridge a long distance or replay an overwritten instruction. For example, the Classic Settings getter branches through `0x083E8010`. The native fallback in [menus.S](../firmware/classic/scripts/menus.S) restores the displaced prologue and continues at `0x081E2288`. ARM and Thumb calls must agree on instruction mode and argument layout. Interrupt hooks must preserve interrupted state. On dual-processor players, publish shared state before the other processor can read it.
+
+## F7 vendor commands
+
+These are SCSI command bytes in hexadecimal. Letters denote ASCII selectors. The same byte can mean different things on each model. Compare the handlers in [Video](../firmware/video/patch/snappy.c), [Mini](../firmware/mini/patch/gapless.c) and [Classic](../firmware/classic/scripts/builder.py) with the [host tools](tools.md).
+
+| Model | Command | Effect and response |
+|---|---|---|
+| Video | `F7 42 K` / `F7 42 W` | Post button edges or signed wheel ticks to the input mailbox. |
+| Video | `F7 42 K`, selector Y | Read a halfword via autosense. Pages include compact UI at `0x8200`, full UI at `0x8000`, trace and test-only framebuffer data. |
+| Video | `F7 42 K`, selector X | Read position fields. Check rollover between samples. |
+| Video | `F7 52` | Firmware memory reader. The public Video client refuses it. |
+| Video | `F7 42 R` | Set boot mode 1 and request a reboot into Disk Mode. |
+| Classic | `F7 52` | Read mapped memory, including debug state and the framebuffer. The reader limits chunks to 4,096 bytes. |
+| Classic | `F7 53` | Control or inject input. The host requires IACK for input. |
+| Classic | `F7 42 REBT` | Flush dirty preferences and request reset. The tools build also contains low-level monitor services. |
+| Mini | `F7 52` / `F7 53 01` | Read memory in chunks or request state. Track fields depend on the profile. |
+| Mini | `F7 54` | Enable or disable framebuffer snapshots. |
+| Mini | `F7 4B 01` / `F7 4B 02` | Send a key action or signed wheel ticks. |
+| Mini | `F7 42 REBT` | Call the native reboot dispatcher. The handler sets no separate boot-mode flag. |
+| Mini XF2 | `F7 42 XF2S` | Read the 48-byte supervisor status. |
+| Mini XF2 | `F7 42 ARME` / `DSAR` | Request arm or disarm. Verify status before proceeding. |
+| Mini XF2 | `F7 42 XHNG` | Intentionally stall one subsystem. Supervised testing only. |
+
+Use one trusted host and one request at a time. Verify identity, response length, version and current screen. Transport success does not prove freshness. A timeout does not establish that an action failed. Do not repeat input blindly.
 
 ## USB and recovery
 
-Snappy extends the stock SCSI handler with vendor opcode `F7`. The next bytes select a model-specific service. A successful transport alone does not prove that a reply is fresh. Check the model, response size, version and UI state. [Tool details](tools.md) cover the differences.
+Back up music, database, preferences and original firmware independently. Verify the backups before testing. Close library managers and finish writes before any reset. Never use UI commands during sync.
 
-Back up the library, preferences and original firmware independently. Confirm you can restore them. On click-wheel models, unlock Hold, then hold Menu and Select until the logo appears. Immediately hold Select and Play/Pause for Disk Mode. Stop if the device fails to enumerate. Disk Mode cannot repair every boot failure. Classic has an additional boot bypass. The Video reset hook passes through to stock. The Mini XF2 supervisor is experimental. Never assume a reset makes an interrupted write safe to repeat.
+```mermaid
+flowchart TD
+    A[Start player] --> B{Classic boot guard?}
+    B -->|Yes| C{Menu held or two failed starts?}
+    C -->|Yes| D[Bypass patches for this boot]
+    C -->|No| E[Apply Classic RAM patches]
+    B -->|No| F[Video or Mini startup]
+    D --> G{Usable UI?}
+    E --> G
+    F --> G
+    G -->|Yes| H[Check state before further tests]
+    G -->|No| I[Unlock Hold and reset with Menu + Select]
+    I --> J[At logo hold Select + Play/Pause]
+    J --> K{Disk Mode enumerates?}
+    K -->|Yes| L[Preserve data and assess recovery]
+    K -->|No| M[Stop and seek model-specific recovery]
+```
+
+Classic records failures in retained memory. Bypass clears the counter and records why it ran. A bypass leaves the installed boot body in place. Video passes early reset through to stock and delays initialization until UI dispatch. Its software Disk Mode request needs a working USB path. Mini XF2 can request reset but cannot guarantee USB recovery.
+
+For manual Disk Mode, unlock Hold and hold Menu and Select until the logo appears. Immediately hold Select and Play/Pause. Confirm that the intended player enumerates before touching its filesystem. If it fails, stop. Disk Mode cannot fix every boot failure. A restore can erase the library. Preserve evidence of interrupted writes and reconcile backups before retrying.
