@@ -47,6 +47,18 @@ SITE_NAMES = {
 }
 
 
+def signed_age(now: int, at: int) -> int:
+    """Age in us. Negative when the stamp was written after the clock read."""
+    return ((now - at + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+
+
+def decode_cores(bits: int) -> dict[str, str]:
+    """Which core each task has run on since boot."""
+    names = {0: "none", 1: "cpu", 2: "cop", 3: "both"}
+    tasks = ("decode", "worker", "ui", "usb", "supervisor")
+    return {task: names[(bits >> (2 * n)) & 3] for n, task in enumerate(tasks)}
+
+
 def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
     if len(words) < 10 or (words[0] & 0xFFFFFF00) != DETAIL_TAG:
         return None
@@ -104,7 +116,7 @@ def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
             "stock_track": (flags >> 7) & 1,
             "ui_pos": words[9],
         }
-    path = info & 0xFF
+    path = info & 0x7F
     stage = (info >> 8) & 0xFF
     open_step = (info >> 16) & 0xF
     spin_loop_id = (info >> 20) & 0xF
@@ -147,24 +159,23 @@ def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
         "pool_wait": (flags >> 7) & 1,
         "timestamp_us": words[2],
         "used": words[3],
-        "published": words[4],
-        "consumed": words[5],
-        "end": words[6],
-        "writer": wr & 0xFFFF,
-        "reader": (wr >> 16) & 0xFFFF,
+        "usb_busy": (info >> 7) & 1,
+        "usb_send_at": words[4],
+        "ui_at": words[5],
+        "usb_at": words[6],
+        "usb_age_us": signed_age(words[2], words[6]),
+        "ui_age_us": signed_age(words[2], words[5]),
+        "decode_age_us": signed_age(words[2], words[9]),
+        "writer": wr & 0xFF,
+        "reader": (wr >> 8) & 0xFF,
+        "cores": decode_cores(wr >> 16),
         "dma_commits": words[8],
         "decode_at": words[9],
     }
     if cause == 0x04:
-        # The command was sent but never completed only if send_at >= usb_at.
-        for name in ("published", "consumed", "end"):
-            del out_det[name]
-        out_det["usb_send_at"] = words[4]
-        out_det["ui_at"] = words[5]
-        out_det["usb_at"] = words[6]
-        started = (words[4] - words[6]) & 0xFFFFFFFF < 0x80000000
+        # The reply was started but never finished only if send_at >= usb_at.
+        started = signed_age(words[4], words[6]) >= 0
         out_det["usb_phase"] = "diag_send" if started else "before_diag_send"
-        out_det["ui_age_us"] = (words[2] - words[5]) & 0xFFFFFFFF
     return out_det
 
 

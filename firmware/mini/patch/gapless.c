@@ -2209,6 +2209,7 @@ static void __attribute__((target("thumb"),noinline)) ui_receive_body(void *mail
             g_boot_inited == 0xCAFEBABEu) {
         g_host_tick = 0;
         g_xf2_ui_at = PP5020_USEC_TIMER;
+        xf2_core_mark(2u);
 #ifdef PATCH_XFADE2_FAILSAFE
         if (XF_XHNG && XF_XHNG<=XF_DECODER && xf2_fs_hooks_armed() && !g_xf2_usb_busy &&
             g_xf2_ui_at-g_xhng_at>=100000u)
@@ -2380,6 +2381,7 @@ uint32_t hook_scsi_exec(void *lun, void *cmd_obj) {
     return result;
 }
 static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
+    xf2_core_mark(3u);
 #endif
     uint8_t *cdb = (uint8_t *)cmd_obj + 0x0cu;
     /* Release-safe reboot-to-Disk-Mode: F7 42 "REBT" -> cold reset from flash */
@@ -5994,7 +5996,7 @@ static void b11_record(uint32_t kind, uint32_t track, uint8_t *engine, uint32_t 
 
 #ifdef PATCH_XFADE2
 static void __attribute__((target("thumb"),noinline)) decode_body(uint8_t *,uint32_t *);
-void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
+static void __attribute__((target("thumb"),noinline)) decode_loop_body(uint8_t *engine, uint32_t *codec) {
     ensure_bss_init();
     xf2_open_mark(7u);
     xf2_decode_tag(1u);
@@ -6014,6 +6016,9 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
     g_xf2_producing = 0;
     xf2_cache_flush();
     if (g_xf2_disarming) xf2_host_scsi_disarm();
+}
+void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
+    decode_loop_body(engine, codec);
 }
 static void decode_body(uint8_t *engine, uint32_t *codec) {
 #else

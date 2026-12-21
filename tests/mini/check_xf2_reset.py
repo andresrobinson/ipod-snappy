@@ -6984,6 +6984,7 @@ def repo057_usb_priority_and_wait_loop_check():
 
     try:
         # ---- Phase 1: run5v sequence (native play + 3 scrubs at 1.1 s + 1.5 s post-scrub) ----
+        put((sym['xf2_cop_watch'] | 0x10000000) + 8, 0)  # cores seen by earlier suites
         # Enter xf2_decode directly
         decoded_io = 0x550940
         put(decoded_io, 0)
@@ -7174,6 +7175,24 @@ def repo057_usb_priority_and_wait_loop_check():
         assert snap['spin_loop_id'] == 1 and snap['spin_loop_name'] == 'worker_acquire', (
             f'bad spin_loop_id in XF2D: {snap["spin_loop_id"]}/{snap["spin_loop_name"]}')
 
+        # A stamp written after the supervisor sampled its clock must never look
+        # 71 minutes old (device aedfc67f precursor: decode_at 41 us newer).
+        for stamp in ('g_xf2_decode_at', 'g_xf2_worker_at', 'g_xf2_ui_at', 'g_xf2_usb_at'):
+            for name in ('g_xf2_decode_at', 'g_xf2_worker_at', 'g_xf2_ui_at', 'g_xf2_usb_at'):
+                put(sym[name], st['now'])
+            put(sym['g_xf2_usb_busy'], 1)
+            put(sym[stamp], st['now'] + 41)
+            put(sym['g_xf2_tick'], st['now'] - 60_000)
+            put(0x60005010, st['now'])
+            st['rebt'] = 0
+            cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+            cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
+            cpu.reg_write(UC_ARM_REG_LR, stop)
+            cpu.emu_start(sym['xf2_supervise'] | 1, stop, count=40000)
+            assert not st['rebt'], f'{stamp} 41 us ahead tripped {st["rebt"]:#x}'
+        cores = arm_mod.decode_cores(snap['cores'])
+        assert cores['decode'] == cores['worker'] == cores['usb'] == 'cpu', cores
+
         # Trigger XF_USB (4) REBT with spin_loop_id=1 and verify 10-word detail crumb
         put(sym['g_xf2_ui_at'], st['now'] + 1_000_000)
         send_at = read(sym['g_xf2_usb_send_at'])
@@ -7195,6 +7214,7 @@ def repo057_usb_priority_and_wait_loop_check():
             f'bad XF_USB crumb spin_loop: {det}')
         assert det['usb_at'] == st['now'] and det['ui_age_us'] == 2_100_000, det
         assert det['usb_send_at'] == send_at and det['usb_phase'] == 'before_diag_send', det
+        assert det['usb_busy'] == 1 and det['cores']['supervisor'] == 'cpu', det
     finally:
         for h in hooks:
             cpu.hook_del(h)

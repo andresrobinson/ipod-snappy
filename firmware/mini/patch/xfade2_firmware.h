@@ -86,8 +86,8 @@ static void __attribute__((target("thumb"),noinline)) xf2_wait_sleep(uint32_t lo
  * give up a whole tick only while the USB or UI task is overdue. */
 static int __attribute__((target("thumb"),noinline)) xf2_low_prio_overdue(void) {
     uint32_t now=PP5020_USEC_TIMER;
-    return (g_xf2_usb_busy && now-g_xf2_usb_at>=20000u) ||
-        (g_xf2_ui_at && now-g_xf2_ui_at>=80000u);
+    return (g_xf2_usb_busy && XF2_AGED(now,g_xf2_usb_at,20000u)) ||
+        (g_xf2_ui_at && XF2_AGED(now,g_xf2_ui_at,80000u));
 }
 /* A starvation fence belongs to this engine only. Stock 123c0c sets
  * engine+30 from the output queue before the 11aef8 stop query. Let
@@ -190,20 +190,17 @@ static void __attribute__((target("thumb"),noinline)) xf2_write_generic_detail(u
         (((g_xf2_busy != 0u) & 1u) << 6) | (((g_xf2_pool_wait != 0u) & 1u) << 7);
     uint32_t d[XF2_DETAIL_WORDS] = {
         XF2_DETAIL_TAG | (cause & 0xffu),
-        (path & 0xffu) | ((stage & 0xffu) << 8) | ((g_xf2_open_step & 0xfu) << 16) |
+        (path & 0x7fu) | ((g_xf2_usb_busy != 0u) << 7) | ((stage & 0xffu) << 8) | ((g_xf2_open_step & 0xfu) << 16) |
             ((XF2_PD.spin_loop_id & 0xfu) << 20) | (flags << 24),
         PP5020_USEC_TIMER,
         xf_audio_used(&XF2_A),
-        a->published,
-        a->consumed,
-        a->end,
-        (XF2_A.writer & 0xffffu) | ((XF2_A.reader & 0xffffu) << 16),
+        g_xf2_usb_send_at,
+        g_xf2_ui_at,
+        g_xf2_usb_at,
+        (XF2_A.writer & 0xffu) | ((XF2_A.reader & 0xffu) << 8) | (g_xf2_cores << 16),
         XF2_T.dma_commits,
         g_xf2_decode_at
     };
-    if(cause==XF_USB) {
-        d[4]=g_xf2_usb_send_at;d[5]=g_xf2_ui_at;d[6]=g_xf2_usb_at;
-    }
     xf2_write_detail(d);
 }
 static void __attribute__((target("thumb"),noinline)) xf2_seek_crumb(int set) {
@@ -248,7 +245,7 @@ static void xf2_audio_watch(uint32_t now) {
     int ur_trip=0;
     if(native) {
         uint32_t ur=XF2_COP[4];
-        if(!g_audio_ur_since || now-(g_audio_ur_since & ~1u)>=1500000u) {
+        if(!g_audio_ur_since || XF2_AGED(now,g_audio_ur_since & ~1u,1500000u)) {
             g_audio_ur_base=ur;
             g_audio_ur_since=now|1u;
         } else if((uint32_t)(ur-g_audio_ur_base)>40u) {
@@ -262,7 +259,7 @@ static void xf2_audio_watch(uint32_t now) {
         track=tid;
         g_audio_since=now|1u;
     }
-    if(ur_trip || now-(g_audio_since & ~1u)>1500000u) {
+    if(ur_trip || XF2_AGED(now,g_audio_since & ~1u,1500001u)) {
         /* An IRQ cannot quiesce a pinned writer or replay the decoder. */
         uint32_t stage = xf2_stage_now();
         uint32_t dstart = *(volatile uint32_t *)(e + 0x1940u);
@@ -840,6 +837,7 @@ void hook_xf2_clock(uint8_t *engine,uint32_t samples) {
 }
 void __attribute__((target("thumb"),noinline)) xf2_worker_done(void) {
     if(g_xf2_stock_loop)g_xf2_worker_at=PP5020_USEC_TIMER;
+    xf2_core_mark(1u);
     if(g_xf2_busy) {
         uint8_t *engine=g_last_engine;
         if(engine)(*(uint32_t *)(engine+0x1954u))++;
@@ -1110,7 +1108,7 @@ start_source:
     uint32_t irq=xf2_irq();xf2_event_record(2);xf2_restore(irq);
     for(uint32_t decode_spins=0;!stopped;decode_spins++) {
         uint32_t iter_t0=PP5020_USEC_TIMER;
-        XF2_PD.decode_iters++;
+        XF2_PD.decode_iters++;xf2_core_mark(0u);
         int did_work=0;
         if(decode_spins>=XF2_DECODE_WAIT_CAP)xf2_trip(XF_FRAME);
         if(!flight && (engine[0x2994]==1 || engine[0x2994]==2))decode_spins=0;
@@ -1489,7 +1487,7 @@ const void * __attribute__((target("thumb"),noinline)) xf2_diag_snapshot(uint32_
     *p++ = qmbox;
     memcpy(p, (const void *)&XF2_PD.worker_ready_cnt, 16u);
     p += 4;
-    *p++ = (uint32_t)g_xf2_track_owner | ((uint32_t)g_xf2_decline_reason << 8);
+    *p++ = (uint32_t)g_xf2_track_owner | ((uint32_t)g_xf2_decline_reason << 8) | (g_xf2_cores << 16);
     memcpy(p, (const void *)&XF2_PD.decode_iters, 40u);
     p += 10;
     *p++ = (XF2_A.writer != XF2_A.reader && a->rate) ?

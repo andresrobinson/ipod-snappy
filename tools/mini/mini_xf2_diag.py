@@ -248,6 +248,8 @@ def decode_diag(raw: bytes) -> dict:
         "track_owner": track_owner,
         "track_owner_name": OWNER_NAMES.get(track_owner, f"unknown({track_owner})"),
         "native_decline_reason": decline_reason,
+        # Two bits per task (CPU, COP): decode, worker, UI, USB, supervisor.
+        "cores": owner_word >> 16,
         "native_decline_reason_name": DECLINE_NAMES.get(
             decline_reason, f"unknown({decline_reason})"
         ),

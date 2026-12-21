@@ -211,7 +211,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_host_scsi_disarm(void)
      * never silently disarm into a frozen player: REBT with XF_DETACH (0x11). */
     extern uint32_t g_xf2_stock_track;
     if (g_xf2_active && !g_xf2_stock_track && g_xf2_producing && !g_xf2_stock_loop &&
-        g_xf2_decode_at && (PP5020_USEC_TIMER - g_xf2_decode_at >= 500000u)) {
+        g_xf2_decode_at && XF2_AGED(PP5020_USEC_TIMER, g_xf2_decode_at, 500000u)) {
         xf2_trip(XF_DETACH | (1u << 8));
     }
     /* Always apply host disarm immediately, even while stalled.

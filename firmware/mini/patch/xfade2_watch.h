@@ -1,6 +1,9 @@
 /* CPU IRQ supervisor. Use only boot-cleared state, never retained crumbs.
  * Progress on one task must not extend the deadline of another. */
 #define XF2_STALL_US 3000000u
+/* A stamp can be written after "now" was sampled. An unsigned age would wrap
+ * to ~71 minutes and trip on a healthy task, so compare it as signed. */
+#define XF2_AGED(now,at,limit) ((int32_t)((now)-(at))>=(int32_t)(limit))
 enum xf2_fault {
     XF_UI=1, XF_WORKER, XF_DECODER, XF_USB, XF_CACHE, XF_GAP, XF_POOL,
     XF_FORMAT, XF_GAIN, XF_QUIESCE, XF_SOURCE, XF_FRAME, XF_TAIL, XF_DRAIN,
@@ -85,6 +88,13 @@ static void __attribute__((target("thumb"),noinline)) xf2_write_detail(const uin
 #define XF_BOOT_FAULT (&XF2_WATCH_LIVE)[5]
 #define XF_XHNG (&XF2_WATCH_LIVE)[3]
 static volatile uint32_t g_xf2_usb_busy, g_xf2_tick, g_xhng_at;
+/* Two bits per task: bit 2n ran on CPU, bit 2n+1 ran on COP. Tasks:
+ * 0 decode loop, 1 output worker, 2 UI, 3 USB, 4 supervisor. */
+#define g_xf2_cores XF2_COP_WATCH[2]
+static void __attribute__((target("thumb"),noinline)) xf2_core_mark(uint32_t task) {
+    uint32_t bit=(*(volatile uint8_t *)0x60000000u==0x55u ? 1u : 2u)<<(2u*task);
+    if(!(g_xf2_cores & bit))g_xf2_cores|=bit;
+}
 static uint32_t g_xf2_adv_t[2];
 static uint8_t g_xf2_adv_n;
 
@@ -184,30 +194,31 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
     uint32_t now=PP5020_USEC_TIMER;
     if(now-g_xf2_tick<50000u)return;
     g_xf2_tick=now;
+    xf2_core_mark(4u);
     /* Read the clock after each COP stamp to avoid racing a new frame. */
     uint32_t publish=XF_PUBLISH_SINCE;
-    if(publish && PP5020_USEC_TIMER-(publish & ~1u)>=1000000u)xf2_trip(XF_COP_PUBLISH);
+    if(publish && XF2_AGED(PP5020_USEC_TIMER,publish & ~1u,1000000u))xf2_trip(XF_COP_PUBLISH);
     uint32_t cop=XF_COP_SINCE;
-    if(cop && PP5020_USEC_TIMER-(cop & ~1u)>=XF2_STALL_US)xf2_trip(XF_COP_YIELD);
-    if(g_xf2_disarming && now-g_xf2_disarm_since>=XF2_STALL_US)xf2_trip(XF_DETACH | (2u << 8));
-    if(g_xf2_opening && now-g_xf2_open_at>=XF2_STALL_US)xf2_trip(XF_OPEN);
+    if(cop && XF2_AGED(PP5020_USEC_TIMER,cop & ~1u,XF2_STALL_US))xf2_trip(XF_COP_YIELD);
+    if(g_xf2_disarming && XF2_AGED(now,g_xf2_disarm_since,XF2_STALL_US))xf2_trip(XF_DETACH | (2u << 8));
+    if(g_xf2_opening && XF2_AGED(now,g_xf2_open_at,XF2_STALL_US))xf2_trip(XF_OPEN);
     if(g_xf2_usb_busy) {
         if(!XF_USB_POWER)g_xf2_usb_busy=0;
-        else if(now-g_xf2_usb_at>XF2_STALL_US)xf2_trip(XF_USB);
+        else if(XF2_AGED(now,g_xf2_usb_at,XF2_STALL_US+1u))xf2_trip(XF_USB);
     }
     xf2_audio_watch(now);
     if(g_xf2_active && !g_xf2_disarming)xf2_check_account(1u);
     if(g_xf2_stock_loop) {
         uint8_t state=g_xf2_stock_loop[0x2994];
         if(state==1 || state==2)g_xf2_worker_at=now;
-        else if(now-g_xf2_worker_at>=XF2_STALL_US)xf2_trip(XF_WORKER | (1u << 8));
+        else if(XF2_AGED(now,g_xf2_worker_at,XF2_STALL_US))xf2_trip(XF_WORKER | (1u << 8));
     }
     if(g_xf2_active && !g_xf2_busy && g_xf2_sleeping && !g_xf2_pool_wait)
         g_xf2_worker_at=now;
-    if((g_xf2_active || g_xf2_busy) && now-g_xf2_worker_at>=XF2_STALL_US)
+    if((g_xf2_active || g_xf2_busy) && XF2_AGED(now,g_xf2_worker_at,XF2_STALL_US))
         xf2_trip(g_xf2_pool_wait ? (XF_POOL | (2u << 8)) : (XF_WORKER | (2u << 8)));
-    if(g_xf2_producing && now-g_xf2_decode_at>=XF2_STALL_US)xf2_trip(XF_DECODER);
-    if(now-g_xf2_ui_at>=XF2_STALL_US)xf2_trip(XF_UI);
+    if(g_xf2_producing && XF2_AGED(now,g_xf2_decode_at,XF2_STALL_US))xf2_trip(XF_DECODER);
+    if(XF2_AGED(now,g_xf2_ui_at,XF2_STALL_US))xf2_trip(XF_UI);
 }
 
 /* Replace only the busy poll in stock 642b8. Preserve the original idle
