@@ -88,7 +88,7 @@ class Recovery(unittest.TestCase):
 def test_xf2s_word_11():
     import struct
 
-    for low, expected in [(0x47, (4, 3, 0)), (0x87, (0, 0, 3)), (0xad, (0, 0, 22))]:
+    for low, expected in [(0x47, (4, 3, 0)), (0x87, (0, 0, 3)), (0xad, (0, 0, 22)), (0xb1, (0, 0, 24))]:
         raw = struct.pack('<12I', h.xf.MAGIC, *([0] * 10), 0x03020100 | low)
         with patch.object(h.ctl, 'sg_exec', return_value=raw):
             status = h.xf.read_status('mock')

@@ -21,8 +21,8 @@ import mini_xf2_arm as xf
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[1]
 STATE = Path(os.environ.get('MINI_STATE') or ROOT / 'local/mini').expanduser()
-TEST = '0c168488369345167dc150051253ea9d86bf320445f1c4acdcb53e32602043dc'
-PREVIOUS = 'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4'
+TEST = 'd0dda3cf28e1d42d2ec77ff7abb33feff1f1b46a8e46e60c57a0d68dfdb0d5ff'
+PREVIOUS = '0c168488369345167dc150051253ea9d86bf320445f1c4acdcb53e32602043dc'
 STAGE1 = '37b14d08cd1f7daf08aad43aed459b3255ed8e8ccba6cc99d513c191b04a2ff2'
 TOOLS_FW_SHA = '85fa24356675566c9d4bcb85bcbf8aed3ad569eb4016f0e35e96ee860e5e1e20'
 RELEASE = '74c33059e37fe63c42f1304682b7407e98c58c5f7006c92fed97aeedbba57924'

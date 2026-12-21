@@ -26,6 +26,7 @@
 
 ## Mini 0.5.2
 
+- Fix armed XF2 runaway track skipping by letting non-native tracks fall back to stock playback instead of returning early from `decode_body`. Add a runaway-skip guard (>2 track advances in 3 s disarms XF2 and records cause `0x18`), clear unused `XHNG` on track change/disarm, and test all paths in Unicorn and host tests.
 - Add an armed XF2 playback watchdog. A frozen PCM position during normal play triggers REBT with cause 23 after 1.5 seconds. Reproduce the earlier stage 7 timeout and check playback transitions in Unicorn.
 - Default Mini discovery to `/sys` and `/dev` and read `local/mini/serial` when `MINI_SERIAL` is unset.
 

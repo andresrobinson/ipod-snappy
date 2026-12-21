@@ -2289,7 +2289,7 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             if ((play ^ XF2_PLAY_TAG) <= 7u) counts |= (play ^ XF2_PLAY_TAG) << 1;
             /* Bit 7 distinguishes a fault from the two stage fields. */
             if (XF_BOOT_FAULT) play = XF_BOOT_FAULT;
-            if ((play ^ XF2_FAULT_TAG) <= XF_AUDIO_STALL)
+            if ((play ^ XF2_FAULT_TAG) <= XF_RUNAWAY_SKIP)
                 counts = (counts & ~255u) | 128u | ((play ^ XF2_FAULT_TAG) << 1);
             reply[11] |= counts; /* reason is 0 or 1 */
             STOCK_CACHE_FLUSH();
@@ -2488,7 +2488,7 @@ uint32_t hook_boot_init(const char *name, void (*fn)(void), uint32_t arg,
     uint32_t fault = *slot;
     XF_BOOT_FAULT = 0;
     XF2_PLAY = 0;
-    if ((fault ^ XF2_FAULT_TAG) - 1u < XF_AUDIO_STALL) {
+    if ((fault ^ XF2_FAULT_TAG) - 1u < XF_RUNAWAY_SKIP) {
         XF_BOOT_FAULT = fault;
         *slot = 0;
     }
@@ -5149,6 +5149,7 @@ int xf2_host_xf2_busy(void) {
 
 void xf2_host_finish_disarm(void) {
     extern uint32_t g_xf2_active;
+    XF_XHNG = 0;
     if (g_xf2_active) g_seamless_active = 0;
     g_xf2_active = 0u;
     /* Detach the hooks now. Only the outstanding owners may still

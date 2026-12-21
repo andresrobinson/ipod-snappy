@@ -286,17 +286,38 @@ static int xf2_buffer_gained(uint8_t *pcm) {
 extern volatile uint8_t g_xfade_next_ok;
 static void xf2_track(void *player,uint8_t *ctrl) {
     uint32_t irq=xf2_irq();
+    /* The controller can refresh Sound Check on the same song during
+     * a scrub. The live-view hook stores the new id after this call. */
+    const uint8_t *entry=*(const uint8_t *const *)(ctrl+0x2a8u);
+    const uint8_t *track=entry?*(const uint8_t *const *)(entry+0x20u):0;
+    int changed=!g_xf2_adv_n || !track || !g_dev_ctl.cur_tid ||
+       g_dev_ctl.cur_tid!=*(const uint32_t *)(track+0xe0u);
+    if(changed) {
+        if(!g_xf2_adv_n) {
+            g_xf2_adv_n=1u;
+        } else {
+            /* Clear any unused XHNG on track change so it cannot affect later tracks. */
+            XF_XHNG=0;
+            uint32_t now=PP5020_USEC_TIMER;
+            uint32_t d1=now-g_xf2_adv_t[1], d0=g_xf2_adv_t[1]-g_xf2_adv_t[0];
+            if(g_xf2_adv_n>=3u && d1<=XF2_STALL_US && d0<=XF2_STALL_US-d1) {
+                *xf2_fault_slot()=XF2_FAULT_TAG | XF_RUNAWAY_SKIP;
+                XF2_PLAY=XF2_FAULT_TAG | XF_RUNAWAY_SKIP;
+                g_xf2_adv_n=0;
+                xf2_restore(irq);
+                xf2_host_scsi_disarm();
+                return;
+            }
+            if(g_xf2_adv_n<3u)g_xf2_adv_t[g_xf2_adv_n++-1u]=now;
+            else{g_xf2_adv_t[0]=g_xf2_adv_t[1];g_xf2_adv_t[1]=now;}
+        }
+    }
     if(!g_xf2_session_live && !g_xf2_opening) {
         g_xf2_open_at=PP5020_USEC_TIMER;
         g_xf2_opening=1;
     }
     xf2_play(1);
-    /* The controller can refresh Sound Check on the same song during
-     * a scrub. The live-view hook stores the new id after this call. */
-    const uint8_t *entry=*(const uint8_t *const *)(ctrl+0x2a8u);
-    const uint8_t *track=entry?*(const uint8_t *const *)(entry+0x20u):0;
-    if(!g_xf2_session_live || !track || !g_dev_ctl.cur_tid ||
-       g_dev_ctl.cur_tid!=*(const uint32_t *)(track+0xe0u))
+    if(changed)
         xf_change(&XF2_T.coverage,&g_xf2_history,(g_last_menu_mask&MENU_BIT_CROSSFADE)!=0);
     xf2_restore(irq);
     const uint8_t *prefs=ctrl?*(const uint8_t *const *)ctrl:0;
@@ -764,14 +785,6 @@ static int xf2_usb_range(uint32_t addr,uint32_t len) {
 }
 static int xf2_fallback_drain(uint8_t *engine,uint32_t *codec,const gapless_entry_t *entry,uint32_t packet) {
     int native=xf2_native_ok(engine,codec,entry,packet);
-    /* Never turn an unsupported armed transition into dry stock PCM.
-     * A busy-cancel latch still owns the existing stock retry path. */
-    if(xf2_on() && !native && !g_xf2_stock_track) {
-        XF2_T.coverage.fault++;
-        if(g_xf2_active)xf2_cancel(*(uint8_t **)(engine+0x2e80u));
-        g_xf2_active=0;g_seamless_active=0;XF2_COP[0]=XF2_COP[3]=0;
-        return 0;
-    }
     int match=xf_decoder_format_match(g_xf2_history.rate,g_xf2_history.channels,
                                       *(uint32_t *)(engine+0x2e40u),engine[0x2e48u]);
     if(g_xf2_active && (!native || match==0)) {
@@ -858,6 +871,8 @@ void __attribute__((target("thumb"),noinline)) xf2_session_end(void) {
     uint32_t irq=xf2_irq();
     g_audio_engine=0;
     g_xf2_opening=0;
+    g_xf2_adv_n=0;
+    XF_XHNG=0;
     xf_close(&XF2_T.coverage,&g_xf2_history);
     xf2_restore(irq);
     g_xf2_gained=(xf_audio_marks){0};XF2_COP[0]=XF2_COP[7]=XF2_COP[3]=0;g_xf2_session_live=0;g_xf2_policy=0;g_xf2_sc=0;

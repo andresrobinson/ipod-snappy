@@ -293,7 +293,7 @@ for chip, slot in [(0x30, 0x40017f34), (0x32, 0x4001ff34)]:
     put(slot, 0x5846e0ff)
     reload_os(0)
     assert read(slot) == 0x5846e0ff
-    for cause in (3, 1, 2, 4, 18, 22):
+    for cause in (3, 1, 2, 4, 18, 22, 24):
         cpu.mem_write(host, b'\x02')
         if cause == 22:
             wedge()
@@ -308,8 +308,136 @@ for chip, slot in [(0x30, 0x40017f34), (0x32, 0x4001ff34)]:
         reload_os(0)
     print(f'PASS chip {chip:#x}, REBT, simulated reload, XF2S and COP deadline')
 
+def runaway_skip():
+    """Verify non-native fallback, XHNG clearing on track change/disarm, and cause 0x18 guard."""
+    put(0x70000000, 0x32 << 16)
+    reload_os(0)
+    # Stub STOCK_DECODE_LOOP (0x20c28) to count invocations and return.
+    sentinel = 0x560000
+    stub = bytes([
+        0x0c, 0x20, 0x9f, 0xe5,  # ldr r2, [pc, #12]
+        0x00, 0x30, 0x92, 0xe5,  # ldr r3, [r2]
+        0x01, 0x30, 0x83, 0xe2,  # add r3, r3, #1
+        0x00, 0x30, 0x82, 0xe5,  # str r3, [r2]
+        0x1e, 0xff, 0x2f, 0xe1,  # bx lr
+    ]) + struct.pack('<I', sentinel)
+    cpu.mem_write(0x20c28, stub)
+    cpu.ctl_flush_tb()
+
+    engine, codec, vt, fn_eof = 0x510000, 0x520000, 0x530000, 0x531020
+    ctrl, entry_obj, track_obj = 0x540000, 0x541000, 0x542000
+    cpu.mem_write(engine, bytes(0x9100))
+    put(engine + 0x2e40, 44100)
+    cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+    put(engine + 0x90c8, 4096)
+    put(codec, vt)
+    put(fn_eof, 0xe3a00000)
+    put(fn_eof + 4, 0xe12fff1e)
+    for off in range(0, 64, 4):
+        put(vt + off, fn_eof - vt)
+    put(ctrl + 0x2a8, entry_obj)
+    put(entry_obj + 0x20, track_obj)
+
+    def arm_with_xhng(start_us):
+        put(0x4001ff34, 0)
+        put(timer, start_us - 50000)
+        put(0x60004000, 1)
+        put(0x60004020, 1)
+        put(0x60005000, 0x80000000)
+        call(0x1582e8, 0x1582ec)
+        call(sym['xf2_watch_start'] | 1, stop)
+        assert read(watch) == 1
+        cpu.mem_write(host, b'\x02')
+        put(sym['g_xf2_enabled'], 1)
+        put(sym['g_last_menu_mask'], 1 << 26)
+        put(sym['g_xf2_policy'], 0)
+        put(sym['g_xf2_session_live'], 0)
+        put(sym['g_dev_ctl'] + 24, 0)
+        put(timer, start_us)
+        put(0x60000000, 0x55)
+        cpu.mem_write(cmd, bytes(12) + b'\xf7BXHNG\x16' + bytes(16))
+        call(0xa7984, 0xa7988, 0, cmd)
+        assert read(watch + 12) == 22
+
+    # 1. Idle XHNG 0x16 stays armed for track 1, clears on track 2, and non-native
+    #    tracks fall back to STOCK_DECODE_LOOP instead of skipping at pos 0.
+    start = 0xfff80000
+    arm_with_xhng(start)
+    put(sentinel, 0)
+    put(track_obj + 0xe0, 0x1001)
+    call(sym['xf2_track'] | 1, stop, 0, ctrl)
+    put(sym['g_dev_ctl'] + 24, 0x1001)
+    assert read(watch + 12) == 22  # preserved for track 1
+    assert read(sym['g_xf2_policy']) == 1
+    call(0x10d39c, 0x10d3a0, engine, codec)
+    assert read(sentinel) == 1  # track 1 fell back to stock decode
+
+    # Same-track refresh does not clear XHNG or count as an advance.
+    put(timer, start + 100000)
+    call(sym['xf2_track'] | 1, stop, 0, ctrl)
+    assert read(watch + 12) == 22
+
+    # Natural end of track 1 -> track 2 (4 s later): clears unused XHNG, falls back to stock.
+    t = start + 4000000
+    for idx in (2, 3, 4):
+        put(timer, t)
+        put(track_obj + 0xe0, 0x1000 + idx)
+        call(sym['xf2_track'] | 1, stop, 0, ctrl)
+        put(sym['g_dev_ctl'] + 24, 0x1000 + idx)
+        assert read(watch + 12) == 0  # cleared on track change
+        assert cpu.mem_read(host, 1)[0] == 2  # still armed (>3 s between advances)
+        call(0x10d39c, 0x10d3a0, engine, codec)
+        t += 4000000
+    assert read(sentinel) == 4
+
+    # 2. Disarm clears an unused XHNG.
+    arm_with_xhng(0x200000)
+    call(sym['xf2_host_scsi_disarm'], stop)
+    assert read(watch + 12) == 0 and cpu.mem_read(host, 1)[0] == 0
+
+    # 3. Runaway-skip guard: >2 advances within 3 s across timer wrap disarms + records 0x18.
+    start = 0xffff0000
+    arm_with_xhng(start)
+    put(track_obj + 0xe0, 0x2001)
+    call(sym['xf2_track'] | 1, stop, 0, ctrl)
+    put(sym['g_dev_ctl'] + 24, 0x2001)
+    # Two rapid advances (0.5 s apart) stay armed; a 3rd >3 s later slides the window.
+    for offset, tid in [(500000, 0x2002), (1000000, 0x2003), (4500000, 0x2004)]:
+        put(timer, start + offset)
+        put(track_obj + 0xe0, tid)
+        call(sym['xf2_track'] | 1, stop, 0, ctrl)
+        put(sym['g_dev_ctl'] + 24, tid)
+        assert cpu.mem_read(host, 1)[0] == 2
+        assert read(0x4001ff34) == 0
+    # Now 3 advances within 1.5 s (4.5s, 5.0s, 5.5s -> 3rd advance at 5.5s; window 1.0s->4.5s was 3.5s,
+    # next two at 5.0s and 5.5s give 3 advances at 4.5s, 5.0s, 5.5s within 1.0s <= 3.0s).
+    put(timer, start + 5000000)
+    put(track_obj + 0xe0, 0x2005)
+    call(sym['xf2_track'] | 1, stop, 0, ctrl)
+    put(sym['g_dev_ctl'] + 24, 0x2005)
+    assert cpu.mem_read(host, 1)[0] == 2
+    put(timer, start + 5500000)
+    put(track_obj + 0xe0, 0x2006)
+    call(sym['xf2_track'] | 1, stop, 0, ctrl)
+    assert cpu.mem_read(host, 1)[0] == 0 and not read(watch) and not read(watch + 12)
+    assert read(0x4001ff34) == 0x5846e018
+    # Live XF2S reports unarmed + cause 0x18 without reboot.
+    cpu.mem_write(cmd, bytes(12) + b'\xf7BXF2S' + bytes(16))
+    call(0xa7984, 0xddef0, 0, cmd)
+    reply = cpu.reg_read(UC_ARM_REG_R1) & 0xfffffff
+    assert not (read(reply + 4) & 1) and (read(reply + 44) & 0xfe) == (0x80 | (24 << 1))
+    # Stock playback takes over cleanly after disarm.
+    before = read(sentinel)
+    call(0x10d39c, 0x10d3a0, engine, codec)
+    assert read(sentinel) == before + 1
+    # Fault mailbox also survives REBT reload.
+    reload_os(24)
+    print('PASS non-native fallback, XHNG clear on track change/disarm, and runaway-skip guard (0x18)')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
 if not baseline:
     playback(False, controls=True)
+    runaway_skip()

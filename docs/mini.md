@@ -721,7 +721,7 @@ The old store at `0x342930` put `0x5846E000 | cause` in uncached SDRAM at `0x103
 
 The candidate writes the tag at `0x342C1C` through the stock IRAM mailbox accessor `0x000944`. Its chip check at `0x0005FC` selects `0x4001FF34` for ID byte `0x32` and `0x40017F34` otherwise. Stock writes boot mode at +0 and status at +8 (`0x00090C`, `0x00089C`), reads system information at +0x18 and settings at +0x20, clears events at +0x2C (`0x0DD6F0`) and writes +0x30 at `0x0B38C0`. No OSOS caller of that accessor uses +0x34. The reset copy is disjoint.
 
-The boot hook at `0x0887C4` reads once, accepts only the tag with causes 1–23, copies a valid word to `0x1034C674` and clears the consumed slot. There is no polling, allocation, disk I/O or authorization from retained data. Invalid or absent data means zero. The separate copy survives playback stage writes until the next successful arm. XF2S word 11 (byte 44) uses bit 7 as the fault marker and bits 1–6 for the cause. Bit 0 and the upper counters remain intact. The host always reports `last_fault`.
+The boot hook at `0x0887C4` reads once, accepts only the tag with causes 1–24, copies a valid word to `0x1034C674` and clears the consumed slot. There is no polling, allocation, disk I/O or authorization from retained data. Invalid or absent data means zero. The separate copy survives playback stage writes until the next successful arm. XF2S word 11 (byte 44) uses bit 7 as the fault marker and bits 1–6 for the cause. Bit 0 and the upper counters remain intact. The host always reports `last_fault`.
 
 **GAP A closed on hardware.** On December 20 at 14:48–14:53, the lead ran case 3 on `fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4`. The Mini reset itself and reached unarmed Main in 38.5 seconds. XF2S retained cause 3 through REBT.
 
@@ -743,6 +743,14 @@ The CPU IRQ samples the same stock PCM position as F7 53 every 50 ms. The worker
 
 More than 1.5 seconds frozen trips cause **23 (`0x17`)** even with live task timestamps. The IRQ cannot safely wait for the decoder, reclaim a DMA slot or transfer a pending COP write to stock. It revokes authorization and uses REBT. Playback does not automatically resume. Cause 23 is separate from the strict `0x16` publication test. Hardware validation of the audio deadline is pending.
 
+### Track-boundary fallback, runaway-skip guard and XHNG hygiene
+
+On `0c168488`, `xf2_fallback_drain` returned `0` whenever `xf2_on()` was true and `xf2_native_ok()` was false (for example, missing gapless metadata or an unsupported format). `decode_body` then returned immediately without invoking `STOCK_DECODE_LOOP`. Stock `0x10D450` saw `codec_is_eof == 0`, branched past `hook_eof_drain` and `hook_eof_stop` (`xf2_session_end`), kept `g_xf2_policy` and `g_xf2_history.live` set, and advanced immediately to the next track (~2 tracks/s at `pos 0`, `last_play_stage 1`, `cov_seen` rising, audio watchdog inactive because DMA never started).
+
+- **Fallback fix:** `xf2_fallback_drain` no longer returns `0` for non-native tracks; when `g_xf2_active` is set it drains XF2 and restores the stock DMA/pool state, then returns `1` so `decode_body` falls back to stock or legacy playback.
+- **Runaway-skip guard:** `xf2_track` records genuine track advances in a wrap-safe 2-slot window. More than 2 advances within 3 seconds while armed disarms XF2 (handing playback back to stock) and writes cause **24 (`0x18`, `XF_RUNAWAY_SKIP`)** to the IRAM fault mailbox (`0x000944` via a non-tail-calling ARM wrapper that returns via `bx lr` to Thumb) and live `XF2S`.
+- **Unused XHNG clearing:** an injected `XF_XHNG` that never fired is cleared on track change, session end and disarm so it cannot affect later tracks, while staying armed for the initial track started after idle injection.
+
 ### Offline verification and limits
 
 ```sh
@@ -751,9 +759,9 @@ python3 tools/mini/mini_xf2_hang_test.py --check-image build/mini/xf2/image.img
 python3 tests/mini/check_xf2_reset.py
 ```
 
-The XF2 candidate SHA-256 is `0c168488369345167dc150051253ea9d86bf320445f1c4acdcb53e32602043dc`. Filter and GetResource use Thumb bodies with ARM entries to fit the fixed slot. The stock GetResource return goes through an ARM bridge. The payload ends at `0x34C680`, leaving 384 bytes. All 105 changed words before the payload relative to the prior XF2 image are relocated hooks in the tables. Both published images are unchanged.
+The XF2 candidate SHA-256 is `d0dda3cf28e1d42d2ec77ff7abb33feff1f1b46a8e46e60c57a0d68dfdb0d5ff`. Filter and GetResource use Thumb bodies with ARM entries to fit the fixed slot. The stock GetResource return goes through an ARM bridge, and `xf2_fault_slot` keeps its stock `0x000944` call in ARM so Thumb callers return via `bx lr`. The payload ends at `0x34C6E0`, leaving 288 bytes. Both published images are unchanged.
 
-The Unicorn 2.1 check executes both reset paths, scatter loading at `0x01FF64`, the event clear, boot hook and XF2S. It checks timer wrap, controls and live task timestamps. Pass a build directory containing the previous ELF and images as the optional argument to reproduce 90 seconds without a trip. With the new image the same stage 7 freeze reaches REBT at 1.55 seconds. The model omits the external loader.
+The Unicorn 2.1 check executes both reset paths, scatter loading at `0x01FF64`, the event clear, boot hook and XF2S (including cause 24). It checks timer wrap, controls, live task timestamps, non-native track fallback, unused `XHNG` clearing on track change and disarm, and the 3-second runaway-skip guard. Pass a build directory containing the previous ELF and images as the optional argument to reproduce 90 seconds without a trip. With the new image the same stage 7 freeze reaches REBT at 1.55 seconds. The model omits the external loader.
 
 ### Settings and recovery
 
