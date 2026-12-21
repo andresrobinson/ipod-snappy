@@ -290,7 +290,11 @@ static uint32_t g_last_menu_mask = 0x0b181201u;
 typedef void *(*fn_stock_malloc_t)(uint32_t size);
 #define STOCK_MALLOC           ((fn_stock_malloc_t)0x000fb7b0u)
 #endif
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((unused,target("thumb"))) gapless_udiv64_32(uint64_t num, uint32_t den) {
+#else
 static uint32_t __attribute__((unused)) gapless_udiv64_32(uint64_t num, uint32_t den) {
+#endif
     uint32_t q = 0u;
     uint64_t r = 0u;
     for (int i = 63; i >= 0; i--) {
@@ -624,7 +628,11 @@ typedef struct {
 } loud_tables_t;
 
 static loud_tables_t *g_lt;
+#ifdef PATCH_XFADE2
+static loud_tables_t * __attribute__((target("thumb"))) loud_ensure_tables(void) {
+#else
 static loud_tables_t *loud_ensure_tables(void) {
+#endif
     if (g_lt == (loud_tables_t *)0) {
         g_lt = (loud_tables_t *)STOCK_MALLOC(sizeof(loud_tables_t));
         if (g_lt != (loud_tables_t *)0) {
@@ -761,6 +769,9 @@ uint32_t hook_tr_get_eff_artist(const uint8_t *tr, const uint16_t **out_s, uint3
         tr, out_s, out_len);
 }
 
+#ifdef PATCH_XFADE2
+#define udiv64_32 gapless_udiv64_32
+#else
 static uint32_t udiv64_32(uint64_t num, uint32_t den) {
     if (den == 0u) return 0u;
     uint32_t q = 0u;
@@ -774,6 +785,7 @@ static uint32_t udiv64_32(uint64_t num, uint32_t den) {
     }
     return q;
 }
+#endif
 
 #ifdef PATCH_XFADE2
 __attribute__((target("thumb"),noinline))
@@ -1154,7 +1166,15 @@ void hook_mhod_hdr(uint8_t *mhod_hdr, uint32_t read_len, uint32_t hdr_len) {
 }
 
 /* Hook at 0x000b2164 (replaces bl 0x4b8d8): hash Album (3) & Artist (4) UTF-16LE strings */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) mhod_str_read_body(void *reader, void *buf, uint32_t len);
 int hook_mhod_str_read(void *reader, void *buf, uint32_t len) {
+    return mhod_str_read_body(reader, buf, len);
+}
+static int mhod_str_read_body(void *reader, void *buf, uint32_t len) {
+#else
+int hook_mhod_str_read(void *reader, void *buf, uint32_t len) {
+#endif
     int ret = STOCK_READER_READ(reader, buf, len);
     if (ret == 0 && g_boot_inited == 0xCAFEBABEu && buf != (void *)0 && len >= 2u) {
         if (g_loud_cur_mhod_type == 3u) {
@@ -1214,6 +1234,8 @@ static void xf2_mark_buffer(uint8_t *);
 static int xf2_on(void);
 static void __attribute__((target("thumb"),noinline)) xf2_track(void *,uint8_t *ctrl);
 static void __attribute__((target("thumb"),noinline)) xf2_open_mark(uint32_t step);
+void __attribute__((target("thumb"),noinline)) xf2_pump_worker(void);
+static void __attribute__((target("thumb"),noinline)) xf2_cache_flush(void);
 static void __attribute__((target("thumb"),noinline)) xf2_handback(uint8_t *,uint8_t *);
 static void __attribute__((target("thumb"),noinline)) xf2_clear_gained_marks(void);
 static uint32_t __attribute__((target("thumb"),noinline)) xf2_native_decline_reason(uint8_t *,uint32_t *,const gapless_entry_t *,uint32_t);
@@ -1595,7 +1617,11 @@ static const gapless_entry_t *mfil_cache_lookup(uint32_t mfil_obj) {
     return (const gapless_entry_t *)0;
 }
 
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((target("thumb"))) parse_leading_decimal_auto(const uint8_t *p, uint32_t max_chars) {
+#else
 static uint32_t parse_leading_decimal_auto(const uint8_t *p, uint32_t max_chars) {
+#endif
     uint32_t val = 0u;
     int is_u16 = ((p[0] != 0u && p[1] == 0u) || (p[0] == 0u && p[1] != 0u));
     int saw_digit = 0;
@@ -1992,6 +2018,9 @@ static const uint32_t k_about_view_snappy[] = {
 };
 
 #ifdef PATCH_LIVE_FB
+#ifdef PATCH_XFADE2
+#define dev_ctl_div_u64_u32 gapless_udiv64_32
+#else
 static uint32_t dev_ctl_div_u64_u32(uint64_t num, uint32_t den) {
     if (den == 0u) return 0u;
     uint32_t q = 0u;
@@ -2005,6 +2034,7 @@ static uint32_t dev_ctl_div_u64_u32(uint64_t num, uint32_t den) {
     }
     return q;
 }
+#endif
 
 static int dev_ctl_is_list(const uint8_t *lv) {
     if (lv == (const uint8_t *)0) return 0;
@@ -2157,7 +2187,7 @@ static void __attribute__((noinline)) xf2_xhng(unsigned type) {
 #endif
 
 /* UI dispatcher only, before the blocking receive. Stock ignores r0. */
-void hook_ui_receive(void *mailbox, void *ev, void *sender) {
+static void __attribute__((target("thumb"),noinline)) ui_receive_body(void *mailbox, void *ev, void *sender) {
     if (g_host_tick && (uint32_t)mailbox == g_host_timer[9] &&
             g_boot_inited == 0xCAFEBABEu) {
         g_host_tick = 0;
@@ -2172,6 +2202,8 @@ void hook_ui_receive(void *mailbox, void *ev, void *sender) {
             xf2_host_scsi_disarm();
         if (g_xf2_host_state == XF2_HOST_PENDING)
             xf2_host_try_arm();
+        if (xf2_fs_hooks_armed())
+            xf2_pump_worker();
 #ifdef PATCH_LIVE_FB
 #ifdef PATCH_OVERLAY_ID
         host_refresh_overlay();
@@ -2180,6 +2212,9 @@ void hook_ui_receive(void *mailbox, void *ev, void *sender) {
 #endif
     }
     ((void (*)(void *, void *, void *))0x7727cu)(mailbox, ev, sender);
+}
+void hook_ui_receive(void *mailbox, void *ev, void *sender) {
+    ui_receive_body(mailbox, ev, sender);
 }
 #endif
 
@@ -2605,10 +2640,8 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
  * Always active in release builds: unconditionally clears patch .bss on every cold or warm
  * boot (PP5020 SDRAM retains stale .bss across warm reboots!) and sets g_boot_inited.
  */
-uint32_t hook_boot_init(const char *name, void (*fn)(void), uint32_t arg,
-                        uint32_t prio, uint32_t stack_sz, uint32_t a, uint32_t b) {
-    force_bss_init();
 #ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) xf2_boot_capture_fault(void) {
     volatile uint32_t *slot = xf2_fault_slot();
     uint32_t fault = slot[0];
     uint32_t dtag = slot[1];
@@ -2623,6 +2656,13 @@ uint32_t hook_boot_init(const char *name, void (*fn)(void), uint32_t arg,
         }
     }
     for (unsigned i = 0; i < XF2_DETAIL_WORDS; i++) slot[1u + i] = 0;
+}
+#endif
+uint32_t hook_boot_init(const char *name, void (*fn)(void), uint32_t arg,
+                        uint32_t prio, uint32_t stack_sz, uint32_t a, uint32_t b) {
+    force_bss_init();
+#ifdef PATCH_XFADE2
+    xf2_boot_capture_fault();
 #endif
 #ifdef PATCH_HEAP_DIAG9
     heap9_sample(1u); /* early boot; tail site is lazy, recorded separately */
@@ -2664,7 +2704,11 @@ uint32_t hook_boot_init(const char *name, void (*fn)(void), uint32_t arg,
  *   Stock View::IsVisible is: (v->flags & 0x1800) == 0x0800.
  *   Zero TLS dependency (safe from any task).
  */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"))) is_view_visible(uint32_t view_id) {
+#else
 static int is_view_visible(uint32_t view_id) {
+#endif
     uint8_t *mgr = STOCK_GET_ROOT_WIN();
     if (mgr == (uint8_t *)0) return 0;
     uint32_t vt = *(const uint32_t *)mgr;
@@ -3939,7 +3983,15 @@ void hook_bind_menu(void *view, void *menu) {
 }
 #endif
 
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((target("thumb"),noinline)) get_menu_mask_body(void *prefs);
 uint32_t hook_get_menu_mask(void *prefs) {
+    return get_menu_mask_body(prefs);
+}
+static uint32_t get_menu_mask_body(void *prefs) {
+#else
+uint32_t hook_get_menu_mask(void *prefs) {
+#endif
     uint32_t m = ((uint32_t (*)(void *))0x0006d2f0)(prefs);
     if (g_boot_inited == 0xCAFEBABEu) {
         m ^= custom_menu_xor_bits();
@@ -3957,7 +4009,15 @@ uint32_t hook_get_menu_mask(void *prefs) {
     return m;
 }
 
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) set_menu_mask_body(void *prefs, uint32_t mask);
 void hook_set_menu_mask(void *prefs, uint32_t mask) {
+    set_menu_mask_body(prefs, mask);
+}
+static void set_menu_mask_body(void *prefs, uint32_t mask) {
+#else
+void hook_set_menu_mask(void *prefs, uint32_t mask) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu) {
         uint32_t prev = g_last_menu_mask;
         (void)prev;
@@ -5418,7 +5478,7 @@ int xf2_host_xf2_busy(void) {
     return g_xf2_producing || g_xf2_busy != 0u;
 }
 
-void xf2_host_finish_disarm(void) {
+void __attribute__((target("thumb"),noinline)) xf2_host_finish_disarm(void) {
     extern uint32_t g_xf2_active;
     XF_XHNG = 0;
     if ((g_xf2_active || g_xf2_session_live || g_xf2_producing) && !g_xf2_stock_loop) {
@@ -5631,7 +5691,15 @@ int hook_pre_advance(uint8_t *queue) {
 }
 
 /* ---- Hook 10: stop/fade/flush helper (all 5 callers of 0x0010dd08) ---- */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) hook_10dd08_body(void *engine);
 void hook_10dd08(void *engine) {
+    hook_10dd08_body(engine);
+}
+static void hook_10dd08_body(void *engine) {
+#else
+void hook_10dd08(void *engine) {
+#endif
     ensure_bss_init();
     if (g_seamless_active) {
         ((void (*)(void *, uint32_t))0x0014575c)(engine, 0u);
@@ -5642,7 +5710,15 @@ void hook_10dd08(void *engine) {
 }
 
 /* ---- Hook 11: DMA callback IsState(engine, STOPPED) check (0x0011aef8, replaces bl 0x00123dc8) ---- */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) dma_is_stopped_body(uint8_t *engine, uint32_t state);
 int hook_dma_is_stopped(uint8_t *engine, uint32_t state) {
+    return dma_is_stopped_body(engine, state);
+}
+static int dma_is_stopped_body(uint8_t *engine, uint32_t state) {
+#else
+int hook_dma_is_stopped(uint8_t *engine, uint32_t state) {
+#endif
 #ifdef PATCH_XFADE2
     if (xf2_fs_hooks_armed() && xf2_dma_starved(engine)) return 1;
 #endif
@@ -5684,7 +5760,15 @@ void hook_dma_reset(void *pcmq, uint32_t a, uint32_t b) {
 }
 
 /* ---- Hook 7: TPCMQUEUE buffer pool reinit (0x0010d304, replaces bl 0x00143c80) ---- */
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((target("thumb"),noinline)) pcmq_reinit_body(void *pcmq, uint32_t slot_bytes);
 uint32_t hook_pcmq_reinit(void *pcmq, uint32_t slot_bytes) {
+    return pcmq_reinit_body(pcmq, slot_bytes);
+}
+static uint32_t pcmq_reinit_body(void *pcmq, uint32_t slot_bytes) {
+#else
+uint32_t hook_pcmq_reinit(void *pcmq, uint32_t slot_bytes) {
+#endif
     ensure_bss_init();
 #ifdef PATCH_XFADE2
     xf2_open_mark(6u);
@@ -5730,7 +5814,15 @@ void hook_eof_drain(uint8_t *engine) {
 }
 
 /* ---- Hook 5: EOF stop playback + close audio procs (0x0010d4c0; 0x10d4c4..0x10d4f0 NOPed) ---- */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) eof_stop_body(uint8_t *engine);
 void hook_eof_stop(uint8_t *engine) {
+    eof_stop_body(engine);
+}
+static void eof_stop_body(uint8_t *engine) {
+#else
+void hook_eof_stop(uint8_t *engine) {
+#endif
     ensure_bss_init();
     if (g_seamless_active) {
         return;
@@ -5869,6 +5961,7 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
     g_audio_engine = g_xf2_producing ? engine : 0;
     decode_body(engine, codec);
     g_xf2_producing = 0;
+    xf2_cache_flush();
     if (g_xf2_disarming) xf2_host_scsi_disarm();
 }
 static void decode_body(uint8_t *engine, uint32_t *codec) {
@@ -6699,7 +6792,15 @@ void hook_usb_bus_reset_flush(uint8_t *ctrl) {
 }
 
 /* Replaces stock 0x116918..0x116924 (ENDPTFLUSH wait in 0x1168b4 when r2 != 0). */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) usb_ep_flush_wait_body(uint8_t *ctrl);
 void hook_usb_ep_flush_wait(uint8_t *ctrl) {
+    usb_ep_flush_wait_body(ctrl);
+}
+static void usb_ep_flush_wait_body(uint8_t *ctrl) {
+#else
+void hook_usb_ep_flush_wait(uint8_t *ctrl) {
+#endif
     const volatile uint32_t *timer = (const volatile uint32_t *)0x60005010u;
     const volatile uint32_t *reg_flush = *(const volatile uint32_t **)(ctrl + 0x6cu);
     uint32_t elapsed = 0u;
@@ -6732,7 +6833,15 @@ void hook_usb_ep_flush_wait(uint8_t *ctrl) {
 }
 
 /* Replaces stock 0x154c20 (EP0 SETUP ENDPTFLUSH wait): bounded at 100 ms (100,000x measured max). */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) usb_ep0_setup_flush_wait_body(uint8_t *ctrl);
 void hook_usb_ep0_setup_flush_wait(uint8_t *ctrl) {
+    usb_ep0_setup_flush_wait_body(ctrl);
+}
+static void usb_ep0_setup_flush_wait_body(uint8_t *ctrl) {
+#else
+void hook_usb_ep0_setup_flush_wait(uint8_t *ctrl) {
+#endif
     const volatile uint32_t *timer = (const volatile uint32_t *)0x60005010u;
     const volatile uint32_t *reg_flush = *(const volatile uint32_t **)(ctrl + 0x6cu);
     uint32_t elapsed = 0u;

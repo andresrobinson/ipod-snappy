@@ -98,6 +98,7 @@ def recover(kind, original, start, current, recovery_only=False):
     previous = original
     changes = 0
     booted = False
+    usb_screen_seen = False
     node_retry_deadline = None
     while True:
         if not current or current == original:
@@ -110,6 +111,7 @@ def recover(kind, original, start, current, recovery_only=False):
                 raise RuntimeError('More than three USB generation changes')
             previous = current
             booted = False
+            usb_screen_seen = False
             now = time.monotonic()
             node_retry_deadline = now + NODE_RETRY_SECONDS
             print(f'Re-enumerated after {now - start:.2f} s '
@@ -149,9 +151,18 @@ def recover(kind, original, start, current, recovery_only=False):
         if current != previous:
             continue
         if block and not booted:
-            print(f'USB screen after {time.monotonic() - start:.2f} s', flush=True)
+            if not usb_screen_seen:
+                print(f'USB screen after {time.monotonic() - start:.2f} s', flush=True)
+                usb_screen_seen = True
+            try:
+                device.boot(block)
+            except RuntimeError as exc:
+                if not str(exc).startswith('SG_IO error: status=2 '):
+                    raise
+                time.sleep(0.25)
+                current = generation()
+                continue
             booted = True
-            device.boot(block)
         elif status['ui_menu_up'] and state['screen_id'] == device.MAIN and not state['tid']:
             fault = status.get('last_fault', 0)
             if fault != kind:

@@ -40,12 +40,19 @@ typedef struct {
      * Never zeroed by xf_audio_init so cross-core observers always detect transitions. */
     uint32_t gen __attribute__((aligned(32)));
 } __attribute__((aligned(32))) xf_audio;
+#ifdef PATCH_XFADE2
+#define XF_AUDIO_THUMB __attribute__((target("thumb")))
+#define XF_AUDIO_NOINLINE __attribute__((target("thumb"),noinline,noclone))
+#else
+#define XF_AUDIO_THUMB
+#define XF_AUDIO_NOINLINE
+#endif
 #define XF_B_READY_FRAMES(rate) XF_AUDIO_BLOCK
-static inline void xf_audio_bind_fade(xf_audio_source *a, uint32_t b_end) {
+static inline XF_AUDIO_THUMB void xf_audio_bind_fade(xf_audio_source *a, uint32_t b_end) {
     a->fade_frames=xf_fade_frames(a->rate,a->end,b_end);
 }
 /* Producer snapshot survives retirement, setup drains and controller events. */
-static inline void xf_audio_attach(xf_audio *s,volatile xf_coverage *c,xf_history *h,
+static inline XF_AUDIO_THUMB void xf_audio_attach(xf_audio *s,volatile xf_coverage *c,xf_history *h,
                                    uint32_t channels,int album) {
     xf_audio_source *b=&s->sources[(s->writer-1u)&1u];
     uint32_t tiny=b->end<b->rate/2u;
@@ -63,19 +70,12 @@ static inline void xf_audio_attach(xf_audio *s,volatile xf_coverage *c,xf_histor
     }
     h->rate=b->rate;h->channels=channels;h->short_track=tiny;h->album=album;
 }
-static inline void xf_audio_heard(xf_audio *s,xf_audio_source *b,uint32_t bucket) {
+static inline XF_AUDIO_THUMB void xf_audio_heard(xf_audio *s,xf_audio_source *b,uint32_t bucket) {
     if(b->ticket) {
         xf_credit(s->coverage,b->ticket,bucket);
         b->ticket=0;
     }
 }
-#ifdef PATCH_XFADE2
-#define XF_AUDIO_THUMB __attribute__((target("thumb")))
-#define XF_AUDIO_NOINLINE __attribute__((target("thumb"),noinline,noclone))
-#else
-#define XF_AUDIO_THUMB
-#define XF_AUDIO_NOINLINE
-#endif
 typedef struct {
     uint32_t check_id, side, published, consumed, used, gen1, gen2, end, writer, reader;
 } xf_audio_account_detail;

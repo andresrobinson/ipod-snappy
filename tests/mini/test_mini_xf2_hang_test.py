@@ -105,6 +105,34 @@ class HangTest(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 h.recover(3, 'old', 0.0, 'new')
 
+    def test_recover_retries_sgio_status2_on_usb_screen(self):
+        self.device.return_value = 'new'
+        self.status.return_value = dict(IDLE, last_fault=3)
+        self.state.side_effect = [
+            dict(screen_id=h.device.DISK, tid=0),
+            dict(screen_id=h.device.DISK, tid=0),
+            dict(screen_id=h.device.MAIN, tid=0),
+        ]
+        with patch.object(h.ctl, 'find_mini_blk', return_value='/dev/sdb'), \
+                patch.object(h.device, 'boot', side_effect=[
+                    RuntimeError('SG_IO error: status=2 host=0 driver=8'),
+                    None,
+                ]) as mock_boot, \
+                redirect_stdout(StringIO()):
+            h.recover(3, 'old', 0.0, 'new')
+        self.assertEqual(mock_boot.call_count, 2)
+
+    def test_recover_raises_non_status2_sgio_on_usb_screen(self):
+        self.device.return_value = 'new'
+        self.status.return_value = dict(IDLE, last_fault=3)
+        self.state.return_value = dict(screen_id=h.device.DISK, tid=0)
+        with patch.object(h.ctl, 'find_mini_blk', return_value='/dev/sdb'), \
+                patch.object(h.device, 'boot', side_effect=RuntimeError(
+                    'SG_IO error: status=0 host=3 driver=0')), \
+                redirect_stdout(StringIO()):
+            with self.assertRaises(RuntimeError):
+                h.recover(3, 'old', 0.0, 'new')
+
 
 def test_open_device_node_retries_eacces_enoent(monkeypatch):
     import errno

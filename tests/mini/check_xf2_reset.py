@@ -972,7 +972,7 @@ def song_prime_and_recovery():
              for a in (ev_sig, ev_wait, 0x4001b410, 0x4001da50, 0x4001b4f0,
                        0x20c88, 0x4001b400, fn_decode, 0xf74)]
     try:
-        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
                          (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
             cpu.reg_write(reg, val)
         prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
@@ -1283,7 +1283,7 @@ def dsar_handback_real_song():
                        0x4001b4bc, 0x20c88, 0x10ca64, 0x4001b400, 0x109f8c,
                        0x143c80, 0x4001b5b4, fn_decode, 0xf74)]
     try:
-        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
                          (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
             cpu.reg_write(reg, val)
         prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
@@ -1783,7 +1783,7 @@ def accounting_real_song_start_seek_and_guard():
              for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x4001da50,
                        0x4001b4f0, 0x20c88, 0x4001b400, fn_decode, 0x4001b5b4, 0xf74)]
     try:
-        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
                          (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
             cpu.reg_write(reg, val)
         prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
@@ -2577,7 +2577,7 @@ def native_seek_and_headroom_check():
              for a in (0x642b8, xf2_cancel_addr, ev_sig, ev_wait, 0x4001b410,
                        0x4001da50, 0x4001b4f0, 0x20c88, 0x4001b400, fn_decode, 0x4001b5b4, 0xf74)]
     try:
-        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
                          (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
             cpu.reg_write(reg, val)
         prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
@@ -2848,7 +2848,7 @@ def repo039_device_seek_and_scheduler_check():
              for a in (xf2_cancel_addr, ev_sig, ev_wait, 0x4001b410,
                        0x4001da50, 0x4001b4f0, 0x20c88, 0x4001b400, fn_decode, 0x4001b5b4, 0xf74)]
     try:
-        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
                          (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
             cpu.reg_write(reg, val)
         prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
@@ -4682,7 +4682,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
                        0x20c88, 0x4001b400, 0x14e8b8, 0x1207d4, fn_decode,
                        0x4001b5b4, 0xf74)]
     try:
-        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
                          (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
             cpu.reg_write(reg, val)
         prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
@@ -5104,7 +5104,7 @@ def repo049_per_insn_seek_invariant_and_debounce():
                        0x20c88, 0x4001b400, 0x14e8b8, 0x1207d4, fn_decode,
                        0x4001b5b4, 0x151470, 0xf74)]
     try:
-        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
                          (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
             cpu.reg_write(reg, val)
         prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
@@ -5529,8 +5529,8 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
             run_ctx(prod_regs, 60000)
             if st['rebt'] or prod_regs[UC_ARM_REG_PC] == stop:
                 break
-            if read(sym['g_xf2_active']) and read(queue + 0x1fc0) == 0:
-                run_ctx(wrk_regs, 60000)
+            if read(sym['g_xf2_active']) and (read(queue + 0x1fc0) == 0 or read(sym['g_xf2_sync_uc'])):
+                run_ctx(wrk_regs, 120000)
                 if st['rebt']:
                     break
             if st['now'] >= st['next_sup']:
@@ -5707,6 +5707,487 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
           f'pending_seek_preempt=0) + 0x17 no-new-audio ({stall_b_ms}ms) & underrun-burst + dead-producer DSAR REBT (0x11)')
 
 
+def repo053_track_end_crossfade_and_detail_crumbs():
+    """REPO-053:
+    Replay real song 0x233a72d0 (freeze-song.m4a) to EOF and into the next real
+    track (same song as B) across the exact device inter-track transition
+    (eng[0x2994]=2 + 500 ms Microdrive open gap before B's hook_decode_loop):
+    Part A (eligible=1):
+      - decision happens (xf_a_decided == 1) inside eligible window;
+      - fade runs (xf_a_fading == 1 and mixed > 0);
+      - A drains completely to a->end (no cut-off, joins >= 1, reader == 1);
+      - B reaches stage 6 with active DMA commits and 0 underruns;
+      - no REBT.
+    Part B (eligible=0):
+      - A drains completely to a->end across eng[0x2994]=2 and hands over
+        gaplessly to B (decided == 0, fading == 0, joins >= 1, B stage 6,
+        0 underruns, no REBT).
+    Part C (REBT detail crumbs):
+      - 0x11 XF_DETACH and other REBT causes without specialized crumbs (e.g.
+        0x03 XF_DECODER) record a 10-word detail crumb (path, stage, open_step,
+        eligible/decided/fading, used) that survives reboot into XF2S."""
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'mini'))
+    import mini_xf2_arm as arm_mod
+
+    song_path = Path('local/mini-runs/20261220/song/freeze-song.m4a')
+    total_frames = 8_483_516  # 192.37 s @ 44.1 kHz
+    if song_path.exists():
+        m4a = song_path.read_bytes()
+        stsz = m4a.find(b'stsz')
+        if stsz >= 0:
+            _, sc = struct.unpack('>II', m4a[stsz + 8:stsz + 16])
+            total_frames = min(total_frames, sc * 1024)
+
+    def run_track_change(eligible_flag: int):
+        put(0x70000000, 0x32 << 16)
+        reload_os(0)
+        engine, queue, pool, slots_arr = 0x520000, 0x530000, 0x538000, 0x539000
+        codec = 0x540000
+        cpu.mem_write(engine, bytes(0xa000))
+        cpu.mem_write(queue, bytes(0x2100))
+        cpu.mem_write(pool, bytes(0x100))
+        cpu.mem_write(slots_arr, bytes(32 * 16))
+        cpu.mem_write(codec, bytes(0x3000))
+        put(0x144b194c, 4096)
+
+        put(engine + 0x2e40, 44100)
+        cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+        put(engine + 0x2e80, queue)
+        put(engine + 0x90c8, 4096)
+        put(engine + 0x1310, 1)
+        put(queue + 0x18, 1)
+        put(queue + 0x5c, engine)
+        put(queue + 0x60, pool)
+        put(queue + 0x6c, 7)
+        put(pool + 0x1c, 32)
+        put(pool + 0x2c, 8192)
+        put(pool + 0x30, slots_arr)
+        put(sym['g_last_engine'], engine)
+        put(sym['g_audio_engine'], engine)
+        put(sym['g_scratch_buf'], 0x440000)
+        put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+        put(sym['g_xf2_enabled'], 1)
+        put(sym['g_xf2_policy'], 1)
+        put(sym['g_last_menu_mask'], 1 << 26)
+        put(sym['g_has_next_track'], 1)
+        put(sym['g_xfade_next_ok'], eligible_flag)
+        put(sym['g_xf2_host_state'], 2)
+        put(watch, 1)
+        put(sym['g_xf2_active'], 0)
+        put(sym['g_xf2_stock_track'], 0)
+
+        # Start Track A near the last ~15.9 s (matching post-scrub A in diag-e8076552:
+        # ~701180 frames remaining -> A hits EOF with ~3.4 s buffered, 1.4 s before fade_start).
+        start_ms_a = max(0, int((total_frames - 701180) * 1000 // 44100))
+        start_samples_a = (start_ms_a * 44100) // 1000
+        # Ensure codec produces enough 1024-sample AAC frames to cover total_frames
+        # completely (including the 6-frame COP pipeline flush at EOF).
+        a_frames_needed = (total_frames - start_samples_a + 1023) // 1024 + 2
+        put(engine + 0x29c0, start_ms_a)
+        put(codec + 0x2cd4, (start_ms_a * 44100) // 1024000)
+        put(sym['g_mfil_cache'], 42)
+        put(sym['g_mfil_cache'] + 4, 0)
+        put(sym['g_mfil_cache'] + 8, total_frames)
+        put(sym['g_mfil_cache'] + 12, 0)
+        cpu.mem_write(engine + 0x1740, b'42\x00')
+
+        aac_vt = 0x2398c
+        put(codec, aac_vt)
+        put(codec + 0x2d14, 0)
+        obj = read(0x1dc98)
+        put(obj + 8, 0)
+        fn_decode = aac_vt + read(aac_vt + 0x0c)
+        fn_ready = aac_vt + read(aac_vt + 0x10)
+        fn_eof = aac_vt + read(aac_vt + 0x14)
+        fn_fbytes = aac_vt + read(aac_vt + 0x20)
+        cpu.mem_write(fn_decode, struct.pack('<I', 0xe12fff1e))
+        cpu.mem_write(fn_ready, struct.pack('<I', 0xe12fff1e))
+        cpu.mem_write(fn_eof, struct.pack('<I', 0xe12fff1e))
+        cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+
+        ev_sig, ev_wait = 0x550200, 0x550220
+        ev_vt, ev_obj = 0x550240, 0x550260
+        put(ev_sig, 0xe12fff1e); put(ev_wait, 0xe12fff1e)
+        put(ev_vt, ev_sig - ev_vt); put(ev_obj, ev_vt)
+        box = queue + 0x1f7c
+        put(box, ev_obj)
+        put(box + 0x34, 16)
+        put(queue + 0x1fc0, 1)
+
+        for a in (0x642b8, 0x111f48, 0x14e8b8, 0x1207d4, 0x20c10, 0x133be8,
+                  0x1204f8, 0x4001b410, 0x4001da50, 0x4001b4f0, 0x4001b400,
+                  0x4001b470, 0x4001b5b4, 0x20c88, 0x15137c, 0x151384, 0x10ca64,
+                  0x123dc8, 0x4001b4b0):
+            put(a, 0xe12fff1e)
+        put(0x111f48, 0xe3a00001); put(0x111f48 + 4, 0xe12fff1e)
+        put(0x20c10, 0xe3a00000); put(0x20c10 + 4, 0xe12fff1e)
+        put(0x123dc8, 0xe3a00000); put(0x123dc8 + 4, 0xe12fff1e)  # STOCK_CHECK_PENDING -> 0
+        put(0x4001b4b0, 0xe3a00000); put(0x4001b4b0 + 4, 0xe12fff1e)  # STOCK_PCMQ_IS_EMPTY -> 0
+
+        put(0x151328, 0xe3500000); put(0x15132c, 0x1a000001)
+        put(0x151330, 0xeb000000 | (((ev_wait - 0x151338) >> 2) & 0xffffff))
+        put(0x151334, 0xeafffffa)
+        put(0x151338, 0xe1a00004); put(0x15133c, 0xe28d1004)
+        put(0x15134c, 0xe594005c); put(0x151350, 0xe2841088)
+        put(0x151354, 0xe59420dc); put(0x151358, 0xe3a03a01)
+        put(0x151364, 0xe594005c); put(0x151368, 0xe3a01a01)
+        put(0x151370, 0xe1a00004)
+        put(0x151374, 0xeb000000 | (((sym['hook_xf2_done'] - 0x15137c) >> 2) & 0xffffff))
+        put(0x151378, 0xeaffffe9)
+        cpu.ctl_flush_tb()
+
+        t0 = 90_000_000
+        put(timer, t0)
+        put(sym['g_xf2_tick'], t0)
+        put(sym['g_xf2_ui_at'], t0)
+        put(sym['g_xf2_worker_at'], t0)
+        put(sym['g_xf2_decode_at'], t0)
+        put(cop_watch, 0)
+        put(pub_since, 0)
+        put(0x4001ff34, 0)
+
+        gxf2 = sym.get('g_xf2_uc', sym['g_xf2'])
+        dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
+        cop = sym['g_xf2_cop'] | 0x10000000
+        telem = sym['g_xf2_telem'] | 0x10000000
+        play_stage_addr = sym['__play_stage'] | 0x10000000
+
+        st = {
+            'now': t0, 'in_flight': 0, 'cop_ready_at': 0, 'pool_ready': 0,
+            'next_retire': 0, 'next_sup': t0 + 50_000, 'underruns': 0,
+            'rebt': 0, 'frames_total': a_frames_needed,
+            'frames_left': a_frames_needed,
+            'track': 'A', 'stop_b': False,
+            'decided_seen': False, 'fading_seen': False, 'b_stage6_seen': False,
+            'b_commits_after_join': 0, 'a_end_snapshot': 0,
+        }
+
+        def sync_pool():
+            for i in range(32):
+                cpu.mem_write(slots_arr + i * 16 + 8, bytes([9 if i < st['pool_ready'] else 0]))
+
+        def advance_dma():
+            if read(engine + 0x1940) and st['next_retire'] and st['now'] >= st['next_retire']:
+                st['next_retire'] += 23220
+                put(dma_diag, read(dma_diag) + 1)
+                put(dma_diag + 4, st['now'])
+                if st['pool_ready'] > 0:
+                    st['pool_ready'] -= 1
+                    sync_pool()
+                else:
+                    st['underruns'] += 1
+                    put(cop + 16, st['underruns'])
+
+        def observe_xf():
+            a_dec = read(gxf2 + 0x44)
+            a_fad = read(gxf2 + 0x48)
+            reader = read(gxf2 + 0xe0)
+            if a_dec:
+                st['decided_seen'] = True
+            if a_fad:
+                st['fading_seen'] = True
+            if reader >= 1:
+                stg = read(play_stage_addr) ^ 0x58465000
+                b_con = read(gxf2 + 0x60 + 0x40)
+                if stg == 6 and b_con > 0:
+                    st['b_stage6_seen'] = True
+                    st['b_commits_after_join'] = read(telem + 56)
+
+        def h53(uc, addr, size, user):
+            if addr == 0xf74:
+                st['rebt'] = read(0x4001ff34) & 0xff
+                uc.emu_stop()
+            elif addr == fn_decode:
+                if st['frames_left'] > 0:
+                    st['frames_left'] -= 1
+                    st['in_flight'] = 1
+                    st['cop_ready_at'] = st['now'] + 3500
+                    put(codec + 0x2cd4, read(codec + 0x2cd4) + 1)
+                    uc.reg_write(UC_ARM_REG_R0, 1)
+                else:
+                    uc.reg_write(UC_ARM_REG_R0, 0)
+            elif addr == fn_ready:
+                rdy = 1 if (st['in_flight'] and st['now'] >= st['cop_ready_at']) else 0
+                if rdy:
+                    st['in_flight'] = 0
+                uc.reg_write(UC_ARM_REG_R0, rdy)
+            elif addr == fn_eof:
+                uc.reg_write(UC_ARM_REG_R0, 1 if (st['frames_left'] == 0 and not st['in_flight']) else 0)
+            elif addr == 0x4001b410:  # IRAM_YIELD
+                st['now'] += 2500
+                put(timer, st['now'])
+                put(sym['g_xf2_ui_at'], st['now'])
+                advance_dma()
+                observe_xf()
+            elif addr == 0x4001b5b4:  # IRAM_POLL_MSG
+                put(engine + 0x1310, 1)
+                uc.reg_write(UC_ARM_REG_R0, 1 if st['stop_b'] else 0)
+            elif addr == 0x14e8b8:
+                st['pool_ready'] = 0
+                sync_pool()
+                st['next_retire'] = 0
+            elif addr == 0x1207d4:
+                put(engine + 0x1954, 0)
+            elif addr == 0x4001b400:
+                st['next_retire'] = st['now'] + 23220
+            elif addr == 0x4001da50:
+                if st['pool_ready'] < 32:
+                    put(uc.reg_read(UC_ARM_REG_R1), 0x560000)
+                else:
+                    put(uc.reg_read(UC_ARM_REG_R1), 0)
+            elif addr == 0x4001b4f0:
+                st['pool_ready'] += 1
+                sync_pool()
+            elif addr == 0x20c88:
+                put(uc.reg_read(UC_ARM_REG_R1), 0x560000)
+            elif addr == ev_sig:
+                put(queue + 0x1fc0, 0)
+            elif addr == ev_wait:
+                put(queue + 0x1fc0, 1)
+                uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+                uc.emu_stop()
+            elif addr == 0x1204f8:
+                put(engine + 0x2e08, read(engine + 0x2e08) + uc.reg_read(UC_ARM_REG_R1))
+
+        from unicorn.arm_const import (
+            UC_ARM_REG_R3, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+            UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12,
+        )
+        ALL_REGS = (
+            UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+            UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+            UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
+            UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR,
+        )
+        hook_addrs = [
+            0xf74, fn_decode, fn_ready, fn_eof, 0x4001b410, 0x4001b5b4, 0x14e8b8,
+            0x1207d4, 0x4001b400, 0x4001da50, 0x4001b4f0, 0x20c88, ev_sig,
+            ev_wait, 0x1204f8,
+        ]
+        hooks = [cpu.hook_add(UC_HOOK_CODE, h53, begin=a, end=a) for a in hook_addrs]
+        try:
+            def init_prod():
+                r = {reg: 0 for reg in ALL_REGS}
+                r[UC_ARM_REG_CPSR] = 0x13
+                r[UC_ARM_REG_SP] = 0xf00000
+                r[UC_ARM_REG_LR] = stop
+                r[UC_ARM_REG_R0] = engine
+                r[UC_ARM_REG_R1] = codec
+                r[UC_ARM_REG_PC] = sym['hook_decode_loop']
+                return r
+
+            def run_ctx(regs, budget):
+                for r, v in regs.items():
+                    if r != UC_ARM_REG_PC:
+                        cpu.reg_write(r, v)
+                pc = regs[UC_ARM_REG_PC] | (1 if (regs[UC_ARM_REG_CPSR] & 0x20) else 0)
+                cpu.emu_start(pc, stop, count=budget)
+                for r in regs:
+                    regs[r] = cpu.reg_read(r)
+
+            def maybe_supervise():
+                if st['now'] >= st['next_sup']:
+                    st['next_sup'] = st['now'] + 50_000
+                    cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+                    cpu.reg_write(UC_ARM_REG_SP, 0xe80000)
+                    cpu.reg_write(UC_ARM_REG_LR, stop)
+                    cpu.emu_start(sym['xf2_supervise'] | 1, stop, count=40000)
+
+            prod_regs = init_prod()
+            wrk_regs = {r: 0 for r in ALL_REGS}
+            wrk_regs[UC_ARM_REG_CPSR] = 0x13
+            wrk_regs[UC_ARM_REG_SP] = 0xec0000
+            wrk_regs[UC_ARM_REG_R4] = queue
+            wrk_regs[UC_ARM_REG_PC] = 0x151324
+
+            # Phase 1: Play Track A to EOF (hook_decode_loop returns with g_seamless_active=1).
+            for _ in range(30000):
+                run_ctx(prod_regs, 15000)
+                if st['rebt'] or prod_regs[UC_ARM_REG_PC] == stop:
+                    break
+                if read(sym['g_xf2_active']) and read(queue + 0x1fc0) == 0:
+                    run_ctx(wrk_regs, 60000)
+                    observe_xf()
+                    if st['rebt']:
+                        break
+                maybe_supervise()
+                if st['rebt']:
+                    break
+
+            assert not st['rebt'], f'REPO-053 Phase 1 (eligible={eligible_flag}) unexpected REBT {st["rebt"]:#x}'
+            assert prod_regs[UC_ARM_REG_PC] == stop, 'REPO-053 Phase 1 Track A did not reach EOF'
+            assert read(gxf2 + 0x18) == 1, 'REPO-053 Phase 1 expected a->eof == 1'
+            st['a_end_snapshot'] = read(gxf2 + 0x0c)
+            a_con_at_eof = read(gxf2 + 0x40)
+            assert st['a_end_snapshot'] - a_con_at_eof > 88200, (
+                f'REPO-053 expected >2 s headroom at A EOF, got {st["a_end_snapshot"] - a_con_at_eof} frames')
+
+            # Phase 2: Exact device inter-track gap: stock sets eng[0x2994]=2, eng[0x2e08]=0
+            # while UI queues Track B (~500 ms Microdrive open latency).
+            cpu.mem_write(engine + 0x2994, b'\x02')
+            put(engine + 0x2e08, 0)
+            gap_end = st['now'] + 500_000
+            commits_at_eof = read(telem + 56)
+            while st['now'] < gap_end and not st['rebt']:
+                st['now'] += 5_000
+                put(timer, st['now'])
+                put(sym['g_xf2_ui_at'], st['now'])
+                advance_dma()
+                # UI tick / open-path wakeup if firmware provides xf2_pump_worker
+                if 'xf2_pump_worker' in sym:
+                    cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+                    cpu.reg_write(UC_ARM_REG_SP, 0xe80000)
+                    cpu.reg_write(UC_ARM_REG_LR, stop)
+                    cpu.emu_start(sym['xf2_pump_worker'] | 1, stop, count=20000)
+                if read(sym['g_xf2_active']) and read(queue + 0x1fc0) == 0:
+                    run_ctx(wrk_regs, 60000)
+                    observe_xf()
+                maybe_supervise()
+
+            assert not st['rebt'], f'REPO-053 Phase 2 (eligible={eligible_flag}) unexpected REBT {st["rebt"]:#x}'
+            commits_after_gap = read(telem + 56)
+            assert commits_after_gap > commits_at_eof, (
+                f'REPO-053 Phase 2 (eligible={eligible_flag}) worker stopped consuming during eng[0x2994]=2 gap! '
+                f'commits={commits_at_eof}->{commits_after_gap}, underruns={st["underruns"]}')
+            assert st['underruns'] == 0, (
+                f'REPO-053 Phase 2 (eligible={eligible_flag}) underruns={st["underruns"]} during inter-track gap')
+
+            # Phase 3: Track B (same real song from start) opens: eng[0x2994]=0, hook_decode_loop(B).
+            st['track'] = 'B'
+            st['in_flight'] = 0
+            st['frames_left'] = (total_frames + 1023) // 1024 + 2
+            cpu.mem_write(engine + 0x2994, b'\x00')
+            put(engine + 0x29c0, 0)
+            put(codec + 0x2cd4, 0)
+            put(sym['g_has_next_track'], 1)
+            put(sym['g_xfade_next_ok'], eligible_flag)
+            prod_regs = init_prod()
+            phase3_end = st['now'] + 4_500_000
+            for _ in range(30000):
+                if st['now'] >= phase3_end and st['b_stage6_seen']:
+                    break
+                run_ctx(prod_regs, 15000)
+                if st['rebt'] or prod_regs[UC_ARM_REG_PC] == stop:
+                    break
+                while read(sym['g_xf2_active']) and read(queue + 0x1fc0) == 0:
+                    run_ctx(wrk_regs, 120000)
+                    observe_xf()
+                    if st['rebt']:
+                        break
+                if st['rebt']:
+                    break
+                maybe_supervise()
+                if st['rebt']:
+                    break
+
+            assert not st['rebt'], f'REPO-053 Phase 3 (eligible={eligible_flag}) unexpected REBT {st["rebt"]:#x}'
+            reader = read(gxf2 + 0xe0)
+            joins = read(gxf2 + 0xf8)
+            mixed = read(gxf2 + 0xfc)
+            a_con_final = read(gxf2 + 0x40)
+            assert a_con_final == st['a_end_snapshot'] and reader >= 1 and joins >= 1, (
+                f'REPO-053 (eligible={eligible_flag}) A did not drain fully: '
+                f'a_con={a_con_final}/{st["a_end_snapshot"]}, reader={reader}, joins={joins}')
+            if eligible_flag:
+                assert st['decided_seen'], 'REPO-053 expected xf_a_decided == 1 inside eligible window'
+                assert st['fading_seen'] and mixed > 0, (
+                    f'REPO-053 expected fade to run (fading_seen={st["fading_seen"]}, mixed={mixed})')
+            else:
+                assert not st['decided_seen'] and not st['fading_seen'] and mixed == 0, (
+                    f'REPO-053 non-eligible should hand over gaplessly (decided={st["decided_seen"]}, mixed={mixed})')
+            assert st['b_stage6_seen'], 'REPO-053 expected Track B to reach stage 6'
+            assert st['underruns'] == 0, f'REPO-053 unexpected underruns={st["underruns"]}'
+            return mixed, joins, st['b_commits_after_join']
+        finally:
+            for h in hooks:
+                cpu.hook_del(h)
+
+    mixed_a, joins_a, commits_a = run_track_change(1)
+    mixed_b, joins_b, commits_b = run_track_change(0)
+
+    # Part C: Verify detail crumbs for 0x11 XF_DETACH and 0x03 XF_DECODER.
+    reload_os(0)
+    for addr in (0x112544, 0x114d3c, 0x11a280, 0xe44fc, 0xe5734, 0xf5078,
+                 0xf4668, 0x9a908, 0x7727c, 0x14ddc0):
+        put(addr, 0xe12fff1e)
+    cpu.ctl_flush_tb()
+    engine, cmd = 0x520000, 0x620000
+    t1 = 80_000_000
+    put(timer, t1 + 1_000_000)
+    put(watch, 1)
+    cpu.mem_write(host, b'\x02')
+    cpu.mem_write(engine, bytes(0x3000))
+    put(sym['g_audio_engine'], engine)
+    put(sym['g_xf2_active'], 1)
+    put(sym['g_xf2_stock_track'], 0)
+    cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+    put(sym['g_xf2_decode_at'], t1)
+    put(sym['g_xf2_open_step'], 1)
+    put(sym['__play_stage'] | 0x10000000, 0x58465001)
+    gxf2 = sym.get('g_xf2_uc', sym['g_xf2'])
+    put(gxf2 + 0xc0, 1); put(gxf2 + 0xe0, 0)
+    put(gxf2 + 0x08, 701180); put(gxf2 + 0x0c, 701180); put(gxf2 + 0x40, 549888)
+    put(gxf2 + 0x20, 1); put(gxf2 + 0x44, 0); put(gxf2 + 0x48, 0)
+    cpu.mem_write(cmd, bytes(12) + b'\xf7BDSAR' + bytes(16))
+    rebt_c = [0]
+    def on_rebt53c(uc, addr, size, user):
+        rebt_c[0] = read(0x4001ff34) & 0xff
+        uc.emu_stop()
+    hc = cpu.hook_add(UC_HOOK_CODE, on_rebt53c, begin=0xf74, end=0xf74)
+    try:
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, 0), (UC_ARM_REG_R1, cmd)]:
+            cpu.reg_write(reg, val)
+        cpu.emu_start(0xa7984, 0xa7988, count=200000)
+    finally:
+        cpu.hook_del(hc)
+    assert rebt_c[0] == 0x11, f'REPO-053 Part C expected 0x11 XF_DETACH, got {rebt_c[0]:#x}'
+    words_11 = tuple(read(0x4001ff38 + 4 * i) for i in range(10))
+    det_11 = arm_mod.decode_fault_detail(words_11)
+    assert det_11 is not None and det_11.get('cause') == 0x11, f'REPO-053 Part C missing 0x11 detail crumb: {words_11}'
+    assert det_11.get('path') == 1 and det_11.get('stage') == 1 and det_11.get('open_step') == 1, (
+        f'REPO-053 Part C bad 0x11 detail fields: {det_11}')
+    assert det_11.get('used') == 701180 - 549888 and det_11.get('eligible') == 1, (
+        f'REPO-053 Part C bad 0x11 used/eligible: {det_11}')
+    reload_os(0x11)
+
+    # Also verify a second generic REBT cause (0x03 XF_DECODER from xf2_supervise) gets a detail crumb.
+    reload_os(0)
+    t2 = 95_000_000
+    put(watch, 1)
+    put(sym['g_xf2_tick'], t2)
+    put(sym['g_xf2_ui_at'], t2 + 3_100_000)
+    put(sym['g_xf2_worker_at'], t2 + 3_100_000)
+    put(sym['g_xf2_decode_at'], t2)
+    cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+    put(sym['g_xf2_active'], 1)
+    put(sym['g_xf2_open_step'], 7)
+    put(sym['__play_stage'] | 0x10000000, 0x58465006)
+    put(timer, t2 + 3_100_000)
+    rebt_d3 = [0]
+    def on_rebt53d(uc, addr, size, user):
+        rebt_d3[0] = read(0x4001ff34) & 0xff
+        uc.emu_stop()
+    hd3 = cpu.hook_add(UC_HOOK_CODE, on_rebt53d, begin=0xf74, end=0xf74)
+    try:
+        cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+        cpu.reg_write(UC_ARM_REG_SP, 0xe80000)
+        cpu.reg_write(UC_ARM_REG_LR, stop)
+        cpu.emu_start(sym['xf2_supervise'] | 1, stop, count=40000)
+    finally:
+        cpu.hook_del(hd3)
+    assert rebt_d3[0] == 0x03, f'REPO-053 Part C expected 0x03 XF_DECODER, got {rebt_d3[0]:#x}'
+    words_03 = tuple(read(0x4001ff38 + 4 * i) for i in range(10))
+    det_03 = arm_mod.decode_fault_detail(words_03)
+    assert det_03 is not None and det_03.get('cause') == 0x03 and det_03.get('stage') == 6 and det_03.get('open_step') == 7, (
+        f'REPO-053 Part C bad 0x03 detail crumb: {det_03}')
+    reload_os(0x03)
+
+    print(f'PASS REPO-053: eligible fade (mixed={mixed_a}, joins={joins_a}, B_commits={commits_a}) + '
+          f'gapless handover (joins={joins_b}, B_commits={commits_b}) + 0x11/0x03 detail crumbs (path={det_11["path"]}, used={det_11["used"]})')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -5728,3 +6209,4 @@ if not baseline:
     repo047_detail_crumb_crossfade_seek_and_headroom()
     repo049_per_insn_seek_invariant_and_debounce()
     repo051_scrub_168s_audio_watch_and_dead_dsar()
+    repo053_track_end_crossfade_and_detail_crumbs()

@@ -126,11 +126,18 @@ static int __attribute__((target("thumb"),noinline)) xf2_watch_start(void) {
     return 1;
 }
 
-__attribute__((noreturn,noinline)) void xf2_trip(unsigned cause) {
+static void __attribute__((target("thumb"),noinline)) xf2_write_generic_detail(unsigned cause, unsigned path);
+
+__attribute__((noreturn,noinline)) void xf2_trip(unsigned cause_and_path) {
     xf2_host_irq_save();
+    unsigned cause = cause_and_path & 0xffu;
+    unsigned path = (cause_and_path >> 8) & 0xffu;
     volatile uint32_t *slot = xf2_fault_slot();
-    if (*slot != (XF2_FAULT_TAG | XF_ABORT))
+    if (*slot != (XF2_FAULT_TAG | XF_ABORT)) {
         *slot = XF2_FAULT_TAG | cause;
+        if (slot[1] != (XF2_DETAIL_TAG | cause))
+            xf2_write_generic_detail(cause, path);
+    }
     g_xf2_host_state = XF2_HOST_IDLE;
     /* Same chip detection and bounded IRAM reset sequence as F7 42 REBT.
      * Never restart the resident OSOS while the reset is pending. */
@@ -182,7 +189,7 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
     if(publish && PP5020_USEC_TIMER-(publish & ~1u)>=1000000u)xf2_trip(XF_COP_PUBLISH);
     uint32_t cop=XF_COP_SINCE;
     if(cop && PP5020_USEC_TIMER-(cop & ~1u)>=XF2_STALL_US)xf2_trip(XF_COP_YIELD);
-    if(g_xf2_disarming && now-g_xf2_disarm_since>=XF2_STALL_US)xf2_trip(XF_DETACH);
+    if(g_xf2_disarming && now-g_xf2_disarm_since>=XF2_STALL_US)xf2_trip(XF_DETACH | (2u << 8));
     if(g_xf2_opening && now-g_xf2_open_at>=XF2_STALL_US)xf2_trip(XF_OPEN);
     if(g_xf2_usb_busy) {
         if(!XF_USB_POWER)g_xf2_usb_busy=0;
@@ -193,12 +200,12 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
     if(g_xf2_stock_loop) {
         uint8_t state=g_xf2_stock_loop[0x2994];
         if(state==1 || state==2)g_xf2_worker_at=now;
-        else if(now-g_xf2_worker_at>=XF2_STALL_US)xf2_trip(XF_WORKER);
+        else if(now-g_xf2_worker_at>=XF2_STALL_US)xf2_trip(XF_WORKER | (1u << 8));
     }
     if(g_xf2_active && !g_xf2_busy && g_xf2_sleeping && !g_xf2_pool_wait)
         g_xf2_worker_at=now;
     if((g_xf2_active || g_xf2_busy) && now-g_xf2_worker_at>=XF2_STALL_US)
-        xf2_trip(g_xf2_pool_wait ? XF_POOL : XF_WORKER);
+        xf2_trip(g_xf2_pool_wait ? (XF_POOL | (2u << 8)) : (XF_WORKER | (2u << 8)));
     if(g_xf2_producing && now-g_xf2_decode_at>=XF2_STALL_US)xf2_trip(XF_DECODER);
     if(now-g_xf2_ui_at>=XF2_STALL_US)xf2_trip(XF_UI);
 }

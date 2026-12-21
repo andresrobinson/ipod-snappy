@@ -42,7 +42,8 @@ volatile uint32_t g_xf2_block_max_usec __attribute__((section(".bss.host_arm")))
 volatile uint32_t g_xf2_block_over20 __attribute__((section(".bss.host_arm")));
 
 /* Never consult retained data for control decisions. */
-static volatile uint8_t g_xf2_disarming, g_xf2_producing, g_xf2_need_handback;
+static volatile uint8_t g_xf2_disarming, g_xf2_need_handback;
+static volatile uint8_t g_xf2_producing __attribute__((aligned(32)));
 static uint32_t g_xf2_disarm_since;
 extern uint32_t __play_stage;
 #define XF2_PLAY (*(volatile uint32_t *)((uintptr_t)&__play_stage | 0x10000000u))
@@ -211,7 +212,7 @@ static void xf2_host_scsi_disarm(void) {
     extern uint32_t g_xf2_stock_track;
     if (g_xf2_active && !g_xf2_stock_track && g_xf2_producing && !g_xf2_stock_loop &&
         g_xf2_decode_at && (PP5020_USEC_TIMER - g_xf2_decode_at >= 500000u)) {
-        xf2_trip(XF_DETACH);
+        xf2_trip(XF_DETACH | (1u << 8));
     }
     /* Always apply host disarm immediately, even while stalled.
      * Reclaim session/COP gates, stop supervision (no reboot), and

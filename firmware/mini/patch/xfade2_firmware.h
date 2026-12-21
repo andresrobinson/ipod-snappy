@@ -131,6 +131,27 @@ static void __attribute__((target("thumb"),noinline)) xf2_check_account(uint32_t
     xf2_write_detail(d);
     xf2_trip(XF_ACCOUNT);
 }
+static void __attribute__((target("thumb"),noinline)) xf2_write_generic_detail(unsigned cause, unsigned path) {
+    uint32_t stage = (XF2_PLAY ^ XF2_PLAY_TAG) <= 7u ? (XF2_PLAY ^ XF2_PLAY_TAG) : (XF2_PLAY & 0xffu);
+    const xf_audio_source *a = &XF2_A.sources[XF2_A.reader & 1u];
+    uint32_t flags = ((a->eligible != 0u) & 1u) | (((a->decided != 0u) & 1u) << 1) |
+        (((a->fading != 0u) & 1u) << 2) | (((a->eof != 0u) & 1u) << 3) |
+        (((g_xf2_active != 0u) & 1u) << 4) | (((g_xf2_producing != 0u) & 1u) << 5) |
+        (((g_xf2_busy != 0u) & 1u) << 6) | (((g_xf2_pool_wait != 0u) & 1u) << 7);
+    uint32_t d[XF2_DETAIL_WORDS] = {
+        XF2_DETAIL_TAG | (cause & 0xffu),
+        (path & 0xffu) | ((stage & 0xffu) << 8) | ((g_xf2_open_step & 0xffu) << 16) | (flags << 24),
+        PP5020_USEC_TIMER,
+        xf_audio_used(&XF2_A),
+        a->published,
+        a->consumed,
+        a->end,
+        (XF2_A.writer & 0xffffu) | ((XF2_A.reader & 0xffffu) << 16),
+        XF2_T.dma_commits,
+        g_xf2_decode_at
+    };
+    xf2_write_detail(d);
+}
 static void __attribute__((target("thumb"),noinline)) xf2_seek_crumb(int set) {
     volatile uint32_t *slot = xf2_fault_slot();
     if(set) {
@@ -219,7 +240,7 @@ static uint32_t g_xf2_bytes, g_xf2_epoch;
 /* All mutable XF2 state belongs to the boot-cleared range. Explicitly
  * clear both shared objects through the alias used by COP/DMA as well.
  * Neither the old arena nor any prior stock listener may be followed. */
-static void xf2_reset_controls(void) {
+static void __attribute__((target("thumb"),noinline)) xf2_reset_controls(void) {
     g_xf2_gain=32768u;
     g_xf2_epoch=1u;
     memset((void *)XF2_COP,0,sizeof g_xf2_cop);
@@ -359,6 +380,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_capture_decode_gain(uin
         uint32_t start=PP5020_USEC_TIMER;
         while(!xf_format_known(*(volatile uint32_t *)(engine+0x2e40u),
                                *(volatile uint8_t *)(engine+0x2e48u))) {
+            xf2_pump_worker();
             xf2_quiesce();
             if(xf2_fs_hooks_armed() && PP5020_USEC_TIMER-start>=XF2_WAIT_US)xf2_abort_wait(XF_FORMAT);
             if(!xf2_fs_hooks_armed()) {
@@ -479,6 +501,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_track(void *player,uin
         STOCK_SET_SOUNDCHECK(player,1u);
         xf2_prepare_next(ctrl,entry,track);
     }
+    xf2_pump_worker();
     xf2_cache_flush();
 }
 /* Receives stock's actual d56b8-converted code, including PATCH_LOUDNESS.
@@ -571,6 +594,14 @@ static void __attribute__((target("thumb"),noinline)) xf2_signal_ready(uint8_t *
     xf2_restore(irq);
     if(wake)xf2_signal(q);
 }
+void __attribute__((target("thumb"),noinline)) xf2_pump_worker(void) {
+    if(!xf2_fs_hooks_armed() || !g_xf2_active || g_xf2_stock_track || XF2_A.cancelled)return;
+    if(XF2_A.reader>=XF2_A.writer)return;
+    volatile uint8_t *e=g_audio_engine?g_audio_engine:g_dev_ctl.cur_engine;
+    if(!e)return;
+    uint8_t *q=*(uint8_t *volatile *)(e+0x2e80u);
+    if(q)xf2_signal_ready(q);
+}
 /* In stock mode return its mailbox readiness; in native mode probe the spool.
  * Sleep is armed before rechecking publication under the same CPU exclusion. */
 int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
@@ -586,7 +617,9 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
     XF2_PD.worker_ready_cnt++;
     uint8_t *eng=*(uint8_t **)(q+0x5cu);
     uint8_t state=eng[0x2994];
-    uint32_t playing=!g_xf2_polling && !g_xf2_disarming && state!=1 && state!=2;
+    int seamless_drain=(g_seamless_active!=0u) ||
+        (XF2_A.reader<XF2_A.writer && xf_audio_current(&XF2_A)->eof!=0u);
+    uint32_t playing=!g_xf2_polling && !g_xf2_disarming && state!=1u && (state!=2u || seamless_drain);
     uint32_t gen0=XF2_A.gen;
     if(playing && !(gen0 & 1u) && gen0 != g_xf2_worker_gen) {
         xf2_restore(irq);
@@ -671,7 +704,7 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_acquire(uint8_t *q,uint
         XF2_DMA_DIAG[3]=retire_before;
         XF2_DMA_DIAG[4]=PP5020_USEC_TIMER;
         XF2_PD.worker_acquire_fail++;
-        if(PP5020_USEC_TIMER-g_xf2_worker_at>=2000000u)xf2_abort_wait(XF_POOL);
+        if(PP5020_USEC_TIMER-g_xf2_worker_at>=2000000u)xf2_abort_wait(XF_POOL | (1u << 8));
         return 0;
     }
     g_xf2_pool_wait=0;
@@ -875,10 +908,12 @@ static int __attribute__((target("thumb"),noinline)) xf2_poll(uint8_t *engine,ui
 }
 static void __attribute__((target("thumb"),noinline)) xf2_start_dma(uint8_t *engine,void *q) {
     uint8_t state=engine[0x2994u];
+    int seamless_drain=(g_seamless_active!=0u) ||
+        (XF2_A.reader<XF2_A.writer && xf_audio_current(&XF2_A)->eof!=0u);
     /* Only immutable callback identity and a run gate cross to DMA context. */
     XF2_COP[6]=*(uint32_t *)((uint8_t *)q+0x6cu);
     XF2_COP[3]=g_xf2_active && XF2_A.started && *(uint32_t *)(engine+0x1940u) &&
-        state!=1u && state!=2u && (XF2_A.reader<XF2_A.writer || g_has_next_track);
+        state!=1u && (state!=2u || seamless_drain) && (XF2_A.reader<XF2_A.writer || g_has_next_track);
     if(XF2_T.underruns!=XF2_COP[4]) {
         uint32_t irq=xf2_irq();xf2_event_record(8);xf2_restore(irq);
     }
@@ -1071,6 +1106,7 @@ start_source:
         if(eof && !flight && rd==wr) {
             irq=xf2_irq();int complete=xf_audio_eof(&XF2_A);XF2_T.retired_a+=wr;
             if(!complete)XF2_T.fallback++;
+            g_xf2_pool_wait=0;
             xf2_event_record(7);xf2_restore(irq);xf2_cache_flush();xf2_signal(q);break;
         }
         /* Commands cannot discard a COP output reservation. Poll only after
@@ -1244,6 +1280,7 @@ void xf2_before_setup(uint8_t *engine) {
     /* No B format yet. Keep A pinned through setup. */
     g_xf2_open_engine=engine;
     xf2_open_mark(3u);
+    xf2_pump_worker();
 }
 __attribute__((naked)) void hook_xf2_setup(void) {
     __asm__ volatile("push {r0-r3,ip,lr}\nbl xf2_before_setup\npop {r0-r3,ip,lr}\n"

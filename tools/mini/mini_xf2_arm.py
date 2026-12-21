@@ -104,7 +104,40 @@ def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
             "stock_track": (flags >> 7) & 1,
             "ui_pos": words[9],
         }
-    return {"cause": cause, "raw": list(words)}
+    path = info & 0xFF
+    stage = (info >> 8) & 0xFF
+    open_step = (info >> 16) & 0xFF
+    flags = (info >> 24) & 0xFF
+    wr = words[7]
+    path_names = {
+        0x11: {1: "dead_producer_dsar", 2: "disarm_timeout"},
+        0x07: {1: "worker_acquire", 2: "supervise"},
+        0x02: {1: "stock_loop", 2: "native_supervise"},
+    }
+    return {
+        "cause": cause,
+        "path": path,
+        "path_name": path_names.get(cause, {}).get(path, f"path_{path}"),
+        "stage": stage,
+        "open_step": open_step,
+        "eligible": flags & 1,
+        "decided": (flags >> 1) & 1,
+        "fading": (flags >> 2) & 1,
+        "eof": (flags >> 3) & 1,
+        "active": (flags >> 4) & 1,
+        "producing": (flags >> 5) & 1,
+        "busy": (flags >> 6) & 1,
+        "pool_wait": (flags >> 7) & 1,
+        "timestamp_us": words[2],
+        "used": words[3],
+        "published": words[4],
+        "consumed": words[5],
+        "end": words[6],
+        "writer": wr & 0xFFFF,
+        "reader": (wr >> 16) & 0xFFFF,
+        "dma_commits": words[8],
+        "decode_at": words[9],
+    }
 
 
 def read_status(sg: str, *, timeout_ms=5000) -> dict:
