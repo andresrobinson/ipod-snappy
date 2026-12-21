@@ -14,13 +14,31 @@ import ipod_ctl as c  # noqa: E402
 
 SERIAL = c.MINI_SERIAL
 MAGIC = 0x58463244  # "XF2D"
-VERSION = 6
-DIAG_WORDS = 112
+VERSION = 7
+DIAG_WORDS = 113
 DIAG_SIZE = DIAG_WORDS * 4
 PLAY_TAG = 0x58465000
 FAULT_TAG = 0x5846E000
 STAGE_RING_LEN = 16
 OWNER_NAMES = {0: "none", 1: "native", 2: "stock"}
+DECODE_EXIT_TAG_NAMES = {
+    0: "none",
+    1: "enter",
+    2: "capture_fail",
+    3: "fallback_fail",
+    4: "declined",
+    5: "source_wait",
+    6: "codec_decode",
+    7: "cop_yield",
+    8: "poll_cmd",
+    9: "idle_yield",
+    10: "seek_restart",
+    11: "eof_seamless",
+    12: "eof_tail",
+    13: "stopped",
+    14: "handback",
+    15: "returned",
+}
 WAIT_REASON_NAMES = {
     0: "none",
     1: "cop_flight",
@@ -66,7 +84,7 @@ def vendor42(tag: bytes) -> bytes:
 
 
 def decode_diag(raw: bytes) -> dict:
-    """Decode a 448-byte F7 42 XF2D v6 snapshot into a structured dict."""
+    """Decode a 452-byte F7 42 XF2D v7 snapshot into a structured dict."""
     if len(raw) < DIAG_SIZE:
         raise RuntimeError(f"truncated XF2D snapshot ({len(raw)} bytes, expected {DIAG_SIZE})")
     w = struct.unpack_from(f"<{DIAG_WORDS}I", raw)
@@ -234,6 +252,11 @@ def decode_diag(raw: bytes) -> dict:
         "wait_arena_full_us": w[109],
         "wait_other_us": w[110],
         "arena_target": w[111],
+        # Decode loop last exit/park tag (v7)
+        "decode_exit_tag": w[112],
+        "decode_exit_tag_name": DECODE_EXIT_TAG_NAMES.get(
+            w[112], f"unknown({w[112]})"
+        ),
     }
 
 

@@ -1,4 +1,4 @@
-"""Host unit tests for tools/mini/mini_xf2_diag.py (XF2D v6 decoding, watch retries, stale detection)."""
+"""Host unit tests for tools/mini/mini_xf2_diag.py (XF2D v7 decoding, watch retries, stale detection)."""
 import json
 import struct
 import sys
@@ -38,14 +38,15 @@ def _make_raw(
     words[109] = 20000
     words[110] = 10000
     words[111] = 220500
+    words[112] = 7
     return struct.pack(f"<{diag.DIAG_WORDS}I", *words)
 
 
-def test_decode_v6_fields():
+def test_decode_v7_fields():
     snap = diag.decode_diag(_make_raw(seq=7, now_us=5000, copied_at=5010, owner=1, decline=0))
     assert snap["magic"] == "XF2D"
-    assert snap["version"] == 6
-    assert snap["size"] == 448
+    assert snap["version"] == 7
+    assert snap["size"] == 452
     assert snap["seq"] == 7
     assert snap["copied_at"] == 5010
     assert snap["q_mbox_empty"] == 1
@@ -69,6 +70,8 @@ def test_decode_v6_fields():
     assert snap["wait_arena_full_us"] == 20000
     assert snap["wait_other_us"] == 10000
     assert snap["arena_target"] == 220500
+    assert snap["decode_exit_tag"] == 7
+    assert snap["decode_exit_tag_name"] == "cop_yield"
 
     declined = diag.decode_diag(_make_raw(seq=8, owner=2, decline=3))
     assert declined["track_owner"] == 2

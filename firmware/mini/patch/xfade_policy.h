@@ -49,7 +49,11 @@ static inline void xf_close(volatile xf_coverage *c,xf_history *h) {
 static inline int xf_dma_stop(uintptr_t fence,uintptr_t engine,uint32_t empty) {
     return fence && fence==engine && empty;
 }
+#ifdef PATCH_XFADE2
+static inline __attribute__((target("thumb"))) void xf_credit(volatile xf_coverage *c,uint32_t ticket,uint32_t bucket) {
+#else
 static inline void xf_credit(volatile xf_coverage *c,uint32_t ticket,uint32_t bucket) {
+#endif
     if(bucket==XF_COV_OTHER)c->reason=1; /* B rendered without required overlap */
     c->buckets[bucket-1u]++;
     if(xf_total(c)!=ticket || ticket>c->seen)c->fault++;

@@ -34,7 +34,7 @@ static volatile uint32_t g_xf2_ui_ready_deadline;
 /* XF2S flags have seven spare bits above each boolean. */
 static volatile uint8_t g_xf2_slide_hits, g_xf2_schedules, g_xf2_polls;
 static volatile uint8_t g_arm_received, g_arm_deferred, g_arm_completed;
-static void xf2_count(volatile uint8_t *counter) {
+static void __attribute__((target("thumb"))) xf2_count(volatile uint8_t *counter) {
     if (*counter < 127u) ++*counter;
 }
 static volatile uint32_t g_xf2_host_scsi_code;
@@ -205,7 +205,7 @@ static void xf2_host_scsi_arm(void) {
     g_xf2_host_state = XF2_HOST_PENDING;
 }
 
-static void xf2_host_scsi_disarm(void) {
+static void __attribute__((target("thumb"),noinline)) xf2_host_scsi_disarm(void) {
     uint32_t irq = xf2_host_irq_save();
     /* In native mode with a dead producer (cannot reach goto handback),
      * never silently disarm into a frozen player: REBT with XF_DETACH (0x11). */

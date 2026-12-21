@@ -553,7 +553,11 @@ static volatile uint32_t g_boot_inited = 0x11111111u;
 #ifdef PATCH_XFADE2
 static void xf2_reset_controls(void);
 #endif
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) force_bss_init(void) {
+#else
 static void force_bss_init(void) {
+#endif
 #ifdef PATCH_XFADE2
     /* Revoke authorization before clearing any owner, even on re-entry. */
     g_boot_inited = 0;
@@ -1155,7 +1159,15 @@ static void loudness_read_replaygain(uint32_t tid) {
 #endif /* 0 */
 
 /* Hook at 0x000b0750 (replaces bl 0x3f4c4): record current MHOD type */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) mhod_hdr_body(uint8_t *mhod_hdr, uint32_t read_len, uint32_t hdr_len);
 void hook_mhod_hdr(uint8_t *mhod_hdr, uint32_t read_len, uint32_t hdr_len) {
+    mhod_hdr_body(mhod_hdr, read_len, hdr_len);
+}
+static void mhod_hdr_body(uint8_t *mhod_hdr, uint32_t read_len, uint32_t hdr_len) {
+#else
+void hook_mhod_hdr(uint8_t *mhod_hdr, uint32_t read_len, uint32_t hdr_len) {
+#endif
     ensure_bss_init();
     if (mhod_hdr != (uint8_t *)0 && read_len >= 16u) {
         g_loud_cur_mhod_type = *(const uint32_t *)(mhod_hdr + 0x0cu);
@@ -1234,6 +1246,7 @@ static void xf2_mark_buffer(uint8_t *);
 static int xf2_on(void);
 static void __attribute__((target("thumb"),noinline)) xf2_track(void *,uint8_t *ctrl);
 static void __attribute__((target("thumb"),noinline)) xf2_open_mark(uint32_t step);
+static void __attribute__((target("thumb"),noinline)) xf2_decode_tag(uint32_t tag);
 void __attribute__((target("thumb"),noinline)) xf2_pump_worker(void);
 static void __attribute__((target("thumb"),noinline)) xf2_cache_flush(void);
 static void __attribute__((target("thumb"),noinline)) xf2_handback(uint8_t *,uint8_t *);
@@ -2202,8 +2215,6 @@ static void __attribute__((target("thumb"),noinline)) ui_receive_body(void *mail
             xf2_host_scsi_disarm();
         if (g_xf2_host_state == XF2_HOST_PENDING)
             xf2_host_try_arm();
-        if (xf2_fs_hooks_armed())
-            xf2_pump_worker();
 #ifdef PATCH_LIVE_FB
 #ifdef PATCH_OVERLAY_ID
         host_refresh_overlay();
@@ -4433,7 +4444,15 @@ static void invalidate_browse_caches(uint8_t *db, int all) {
 }
 
 /* Hook at 0x000bfef8 and 0x000bff98 (replaces bl 0x0006c81c is_same_queue) */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) is_same_queue_body(void *db, int idx, uint8_t *is_same);
 int hook_is_same_queue(void *db, int idx, uint8_t *is_same) {
+    return is_same_queue_body(db, idx, is_same);
+}
+static int is_same_queue_body(void *db, int idx, uint8_t *is_same) {
+#else
+int hook_is_same_queue(void *db, int idx, uint8_t *is_same) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && g_queue_dirty) {
         g_queue_dirty = 0u;
         if (is_same != (uint8_t *)0) {
@@ -5735,7 +5754,15 @@ int hook_dma_is_stopped(uint8_t *engine, uint32_t state) {
 }
 
 /* ---- Hook 12: Volume update at track open (0x0010cd14, replaces bl 0x001467f4) ---- */
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((target("thumb"),noinline)) set_vol_body(uint8_t *engine, uint32_t vol);
 uint32_t hook_set_vol(uint8_t *engine, uint32_t vol) {
+    return set_vol_body(engine, vol);
+}
+static uint32_t set_vol_body(uint8_t *engine, uint32_t vol) {
+#else
+uint32_t hook_set_vol(uint8_t *engine, uint32_t vol) {
+#endif
     ensure_bss_init();
 #ifdef PATCH_XFADE2
     xf2_open_mark(4u);
@@ -5748,7 +5775,15 @@ uint32_t hook_set_vol(uint8_t *engine, uint32_t vol) {
 }
 
 /* ---- Hook 3: DMA reset at track open (0x0010cf00, replaces bl 0x00109f8c) ---- */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) dma_reset_body(void *pcmq, uint32_t a, uint32_t b);
 void hook_dma_reset(void *pcmq, uint32_t a, uint32_t b) {
+    dma_reset_body(pcmq, a, b);
+}
+static void dma_reset_body(void *pcmq, uint32_t a, uint32_t b) {
+#else
+void hook_dma_reset(void *pcmq, uint32_t a, uint32_t b) {
+#endif
     ensure_bss_init();
 #ifdef PATCH_XFADE2
     xf2_open_mark(5u);
@@ -5805,7 +5840,15 @@ uint32_t hook_pcmq_reinit(void *pcmq, uint32_t slot_bytes) {
 }
 
 /* ---- Hook 4: EOF drain wait (0x0010d4b8, replaces bl 0x0010dd90) ---- */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) eof_drain_body(uint8_t *engine);
 void hook_eof_drain(uint8_t *engine) {
+    eof_drain_body(engine);
+}
+static void eof_drain_body(uint8_t *engine) {
+#else
+void hook_eof_drain(uint8_t *engine) {
+#endif
     ensure_bss_init();
     if (g_seamless_active) {
         return;
@@ -5948,6 +5991,7 @@ static void __attribute__((target("thumb"),noinline)) decode_body(uint8_t *,uint
 void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
     ensure_bss_init();
     xf2_open_mark(7u);
+    xf2_decode_tag(1u);
     g_xf2_decode_at = PP5020_USEC_TIMER;
     g_xf2_producing = xf2_fs_hooks_armed();
     g_xf2_opening = 0;
@@ -5960,6 +6004,7 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
     g_audio_since = 0;
     g_audio_engine = g_xf2_producing ? engine : 0;
     decode_body(engine, codec);
+    xf2_decode_tag(15u);
     g_xf2_producing = 0;
     xf2_cache_flush();
     if (g_xf2_disarming) xf2_host_scsi_disarm();
@@ -5978,6 +6023,7 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
         /* Invalidate any stale clean line on the audio core before reading UI-written policy/gains. */
         STOCK_CACHE_FLUSH();
         if (!xf2_capture_decode_gain(engine, codec)) {
+            xf2_decode_tag(2u);
             return;
         }
     }
@@ -6013,7 +6059,10 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
     if (pcm_bytes == 0u) pcm_bytes = slot_bytes;
 #ifdef PATCH_XFADE2
     if (xf2_fs_hooks_armed()) {
-        if (!xf2_fallback_drain(engine, codec, entry, pcm_bytes)) return;
+        if (!xf2_fallback_drain(engine, codec, entry, pcm_bytes)) {
+            xf2_decode_tag(3u);
+            return;
+        }
     }
 #endif
 

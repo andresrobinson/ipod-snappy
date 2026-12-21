@@ -94,7 +94,8 @@ def wedge():
     put(0x60000000, 0xaa)
     cop = sym['g_xf2_cop'] | 0x10000000
     put(cop, 1)
-    call(sym['xf2_cop_publish'], stop)
+    cop_pub_pc = sym['xf2_cop_publish'] | (1 if (read(sym['xf2_cop_publish']) >> 28) != 0xe else 0)
+    call(cop_pub_pc, stop)
     assert read(cop + 4) == 1 and not read(pub_since)
     put(0x60000000, 0x55)
     cpu.mem_write(cmd, bytes(12) + b'\xf7BXHNG\x16' + bytes(16))
@@ -102,7 +103,8 @@ def wedge():
     assert read(watch + 12) == 22
     put(0x60000000, 0xaa)
     put(cop, 0)
-    call(sym['xf2_cop_publish'], stop)
+    cop_pub_pc = sym['xf2_cop_publish'] | (1 if (read(sym['xf2_cop_publish']) >> 28) != 0xe else 0)
+    call(cop_pub_pc, stop)
     assert not read(pub_since)
     put(cop, 1)
     # Dispatch through stock AAC's vtable and check that a real COP
@@ -415,7 +417,8 @@ def runaway_skip():
 
     # 2. Disarm clears an unused XHNG.
     arm_with_xhng(0x200000)
-    call(sym['xf2_host_scsi_disarm'], stop)
+    disarm_pc = sym['xf2_host_scsi_disarm'] | (1 if (read(sym['xf2_host_scsi_disarm']) >> 28) != 0xe else 0)
+    call(disarm_pc, stop)
     assert read(watch + 12) == 0 and cpu.mem_read(host, 1)[0] == 0
 
     # 3. Runaway-skip guard: >2 advances within 3 s across timer wrap disarms + records 0x18.
@@ -625,7 +628,8 @@ def song_prime_and_recovery():
         put(watch, 1)
         cpu.mem_write(sym['g_xf2_producing'], b'\x01')
         put(sym['g_xf2_active'], 1)
-        call(sym['xf2_abort_wait'], 0xf74, cause)
+        abort_pc = sym['xf2_abort_wait'] | (1 if (read(sym['xf2_abort_wait']) >> 28) != 0xe else 0)
+        call(abort_pc, 0xf74, cause)
         assert read(0x4001ff34) == (0x5846e000 | cause)
         assert cpu.mem_read(host, 1)[0] == 0
         reload_os(cause)
@@ -1419,7 +1423,7 @@ def diag_snapshot_readonly():
     # 1. Callable at idle (unarmed, engine == NULL)
     put(0xf000f044, 0)
     idle = fetch_xf2d()
-    assert idle['magic'] == 'XF2D' and idle['version'] == 6 and idle['size'] == 448
+    assert idle['magic'] == 'XF2D' and idle['version'] == 7 and idle['size'] == 452
     assert idle['track_owner'] == 0 and idle['track_owner_name'] == 'none'
     assert idle['native_decline_reason'] == 0 and idle['native_decline_reason_name'] == 'none'
     assert idle['seq'] == 1 and idle['copied_at'] == idle['now_us']
@@ -1469,7 +1473,8 @@ def diag_snapshot_readonly():
     put(timer, start + 50)
     call(sym['xf2_open_mark'] | 1, stop, 1)
     put(timer, start + 60)
-    call(sym['xf2_before_setup'], stop, engine)
+    setup_pc = sym['xf2_before_setup'] | (1 if (read(sym['xf2_before_setup']) >> 28) != 0xe else 0)
+    call(setup_pc, stop, engine)
     open_snap = fetch_xf2d()
     assert open_snap['opening'] == 1
     assert open_snap['open_step'] == 3 and open_snap['open_step_at'] == start + 60
@@ -2961,7 +2966,7 @@ def repo039_device_seek_and_scheduler_check():
     assert st['pre_scrub_frames'] >= 200, f'expected >=2x real-time in 2.4 s, got {st["pre_scrub_frames"]}'
     assert st['pre_scrub_max_used'] >= 150000, f'expected pre-scrub headroom, got {st["pre_scrub_max_used"]}'
     assert st['post_scrub_max_used'] >= 150000, f'expected post-scrub headroom, got {st["post_scrub_max_used"]}'
-    assert snap['version'] == 6 and snap['size'] == 448
+    assert snap['version'] == 7 and snap['size'] == 452
     assert snap['decode_iters'] > 0 and snap['decode_yields'] > 0
     assert snap['decode_wait_us'] > 0 and snap['decode_wait_reason'] in (1, 2)
     print(f'PASS REPO-039: 2.4 s play + 6 scrubs/1.2 s (0 trips) + PP5020 scheduler '
@@ -3714,7 +3719,7 @@ def repo043_seek_gen_fuzz_and_headroom_check():
     length = read(out_len_ptr)
     snap = diag_mod.decode_diag(bytes(cpu.mem_read(buf | 0x10000000, length)))
 
-    assert snap['version'] == 6 and snap['size'] == 448
+    assert snap['version'] == 7 and snap['size'] == 452
     assert snap['arena_target'] == 220500, f'expected arena_target=220500, got {snap["arena_target"]}'
     assert st['used_max'] == 220500, f'expected arena to fill to 220500 while playing, max={st["used_max"]}'
     assert st['pool_max'] <= 6, f'expected DMA pool capped <= 6 slots, got {st["pool_max"]}'
@@ -6034,13 +6039,9 @@ def repo053_track_end_crossfade_and_detail_crumbs():
                 put(timer, st['now'])
                 put(sym['g_xf2_ui_at'], st['now'])
                 advance_dma()
-                # UI tick / open-path wakeup if firmware provides xf2_pump_worker
-                if 'xf2_pump_worker' in sym:
-                    cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
-                    cpu.reg_write(UC_ARM_REG_SP, 0xe80000)
-                    cpu.reg_write(UC_ARM_REG_LR, stop)
-                    cpu.emu_start(sym['xf2_pump_worker'] | 1, stop, count=20000)
-                if read(sym['g_xf2_active']) and read(queue + 0x1fc0) == 0:
+                # No UI-task xf2_pump_worker() call: worker self-drains across eng[0x2994]=2
+                # via xf2_worker_ready (seamless_drain) and xf2_worker_acquire yield.
+                if read(sym['g_xf2_active']) and (read(queue + 0x1fc0) == 0 or wrk_regs[UC_ARM_REG_PC] != ev_wait):
                     run_ctx(wrk_regs, 60000)
                     observe_xf()
                 maybe_supervise()
@@ -6188,6 +6189,343 @@ def repo053_track_end_crossfade_and_detail_crumbs():
           f'gapless handover (joins={joins_b}, B_commits={commits_b}) + 0x11/0x03 detail crumbs (path={det_11["path"]}, used={det_11["used"]})')
 
 
+def repo055_start_replay_and_decode_exit_tag():
+    """REPO-055: Real-song native start replay with concurrent 50 ms UI ticks (hook_ui_receive)
+    and strict SPSC TPCMQUEUE mailbox ownership (0x111f48), plus XF2D v7 decode_exit_tag.
+
+    Closes the REPO-053 model gap: previously hook_ui_receive was never run during native
+    Track A playback (g_xf2_producing == 1), and 0x111f48 did not model OSOS single-producer
+    ownership of q+0x1f7c. On c9c6c85, ui_receive_body() calls xf2_pump_worker() ->
+    xf2_signal_ready(q) -> xf2_signal(q) -> 0x111f48 from the UI task while g_xf2_producing == 1,
+    reproducing the exact run5u ~0.3 s start freeze (q_mbox_empty stuck 0, producer/worker dead,
+    underruns climbing -> 0x17 REBT).
+    """
+    reload_os(0)
+    timer = 0x60005010
+    watch = sym['xf2_watch_line'] | 0x10000000
+    gxf2 = sym['g_xf2'] | 0x10000000
+    cop = sym['g_xf2_cop'] | 0x10000000
+    diag_dma = sym['g_xf2_dma_diag'] | 0x10000000
+    telem = sym['g_xf2_telem'] | 0x10000000
+    sync = sym['g_xf2_sync_raw'] | 0x10000000
+    pd = sym['g_xf2_prod_diag'] | 0x10000000
+    stop = 0x1c0000
+
+    # Real song 0x233a72d0 geometry (44.1 kHz stereo AAC, 192.36 s)
+    pregap = 2112
+    samplecount = 8483516
+
+    engine = 0x520000
+    codec = 0x530000
+    queue = 0x540000
+    pool = 0x550000
+    slots_meta = 0x550400
+    slot_data = 0x560000
+    ev_sig, ev_wait = 0x550200, 0x550220
+    ev_vt, ev_obj = 0x550240, 0x550260
+    ui_mbox = 0x550300
+    ui_ev = 0x550340
+
+    cpu.mem_write(engine, bytes(0xa000))
+    cpu.mem_write(codec, bytes(0x3000))
+    cpu.mem_write(queue, bytes(0x2400))
+    cpu.mem_write(pool, bytes(0x1000))
+    cpu.mem_write(engine + 0x1740, b'42\x00')
+    put(engine + 0x2e40, 44100)
+    cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+    put(engine + 0x2e80, queue)
+    put(engine + 0x90c8, 8192)
+    put(engine + 0x1310, 1)  # command queue empty
+    put(engine + 0x29c0, 0)  # start at 0 ms
+
+    aac_vt = 0x2398c
+    put(codec, aac_vt)
+    put(codec + 0x2cd4, 0)
+    put(codec + 0x2d14, 0)
+    obj = read(0x1dc98)
+    put(obj + 8, 0)
+    fn_decode = aac_vt + read(aac_vt + 0x0c)
+    fn_ready = aac_vt + read(aac_vt + 0x10)
+    fn_eof = aac_vt + read(aac_vt + 0x14)
+    fn_fb = aac_vt + read(aac_vt + 0x20)
+    put(fn_fb, 0xe3a00a01); put(fn_fb + 4, 0xe12fff1e)  # 4096 bytes/frame
+    for a in (fn_decode, fn_ready, fn_eof, ev_sig, ev_wait):
+        put(a, 0xe12fff1e)
+    for a in (0x642b8, 0x111f48, 0x14e8b8, 0x1207d4, 0x20c10, 0x133be8,
+              0x4001b410, 0x4001b5b4, 0x4001b400, 0x4001da50, 0x4001b4f0,
+              0x20c88, 0x1204f8, 0x143c80, 0x9a908, 0x7727c, 0x123dc8, 0x4001b4b0):
+        put(a, 0xe12fff1e)
+    put(0x111f48, 0xe3a00001); put(0x111f48 + 4, 0xe12fff1e)
+    put(0x20c10, 0xe3a00000); put(0x20c10 + 4, 0xe12fff1e)
+    put(0x1207d4, 0xe3a00000); put(0x1207d4 + 4, 0xe12fff1e)
+    put(0x14e8b8, 0xe3a00000); put(0x14e8b8 + 4, 0xe12fff1e)
+    put(0x123dc8, 0xe3a00000); put(0x123dc8 + 4, 0xe12fff1e)
+    put(0x4001b4b0, 0xe3a00000); put(0x4001b4b0 + 4, 0xe12fff1e)
+
+    # Stock TPCMQUEUE worker loop at 0x151324..0x151378 (0x151324/40/5c/6c already patched in OSOS)
+    put(0x151328, 0xe3500000); put(0x15132c, 0x1a000001)
+    put(0x151330, 0xeb000000 | (((ev_wait - 0x151338) >> 2) & 0xffffff))
+    put(0x151334, 0xeafffffa)
+    put(0x151338, 0xe1a00004); put(0x15133c, 0xe28d1004)
+    put(0x15134c, 0xe594005c); put(0x151350, 0xe2841088)
+    put(0x151354, 0xe59420dc); put(0x151358, 0xe3a03a01)
+    put(0x151364, 0xe594005c); put(0x151368, 0xe3a01a01)
+    put(0x151370, 0xe1a00004)
+    put(0x151374, 0xeb000000 | (((sym['hook_xf2_done'] - 0x15137c) >> 2) & 0xffffff))
+    put(0x151378, 0xeaffffe9)
+    cpu.ctl_flush_tb()
+
+    put(queue + 0x18, 1)
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    put(queue + 0x6c, 0x123456)
+    put(queue + 0xdc, slot_data)
+    put(queue + 0x1f7c, ev_obj)
+    put(queue + 0x1fc0, 1)
+    put(ev_obj, ev_vt)
+    put(ev_vt, (ev_sig - ev_vt) & 0xffffffff)
+    put(pool + 0x1c, 32)
+    put(pool + 0x2c, 8192)
+    put(pool + 0x30, slots_meta)
+    for i in range(32):
+        cpu.mem_write(slots_meta + 16 * i, struct.pack('<IIII', slot_data + i * 8192, 0, 0, 0))
+
+    # Populate MFIL cache for real song 0x233a72d0
+    put(sym['g_mfil_cache'], 42)
+    put(sym['g_mfil_cache'] + 4, pregap)
+    put(sym['g_mfil_cache'] + 8, samplecount)
+    put(sym['g_mfil_cache'] + 12, 0)
+    put(sym['g_last_engine'], engine)
+    put(sym['g_audio_engine'], engine)
+    put(sym['g_scratch_buf'], 0x440000)
+    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_enabled'], 1)
+    put(sym['g_boot_inited'], 0xcafebabe)
+    put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_has_next_track'], 1)
+    put(sym['g_xfade_next_ok'], 1)
+    put(sym['g_xf2_policy'], 1)
+    put(sym['g_xf2_decode_gain'], 32768)
+    put(sym['g_xf2_host_state'], 2)
+    put(sym['g_xf2_active'], 0)
+    put(sym['g_xf2_stock_track'], 0)
+    put(sym['g_host_timer'] + 36, ui_mbox)
+    put(watch, 1)
+
+    t0 = 60_000_000
+    put(timer, t0)
+    put(sym['g_xf2_tick'], t0)
+    put(sym['g_xf2_ui_at'], t0)
+    put(sym['g_xf2_worker_at'], t0)
+    put(sym['g_xf2_decode_at'], t0)
+    put(sym['g_xf2_usb_at'], t0)
+    put(sym['xf2_cop_watch'] | 0x10000000, 0)
+    put((sym['xf2_cop_watch'] | 0x10000000) + 4, 0)
+    put(0x4001ff34, 0)
+
+    st = {
+        'now': t0, 'in_flight': 0, 'cop_done': 0, 'next_dma': t0 + 23_220,
+        'next_sup': t0 + 50_000, 'next_ui': t0 + 50_000,
+        'in_ui_tick': False, 'ui_mbox_calls': 0, 'mbox_wedged': False,
+        'underruns': 0, 'rebt': 0, 'slot_idx': 0,
+        'mid_diag_tag': None,
+    }
+
+    def advance_dma():
+        while read(engine + 0x1940) and read(engine + 0x28) == 0 and st['now'] >= st['next_dma']:
+            st['next_dma'] += 23_220
+            ret_cnt = read(diag_dma) + 1
+            put(diag_dma, ret_cnt)
+            put(diag_dma + 4, st['now'])
+            retired = False
+            for i in range(32):
+                if cpu.mem_read(slots_meta + 16 * i + 8, 1)[0] == 9:
+                    cpu.mem_write(slots_meta + 16 * i + 8, b'\x00')
+                    retired = True
+                    break
+            if not retired:
+                st['underruns'] += 1
+                put(cop + 16, st['underruns'])
+
+    def h55(uc, addr, size, user):
+        if addr == 0xf74:
+            st['rebt'] = read(0x4001ff34) & 0xff
+            uc.emu_stop()
+        elif addr == 0x111f48:
+            # Stock SPSC TPCMQUEUE mailbox enqueue: owned exclusively by AudioEngine.
+            if st['in_ui_tick']:
+                st['ui_mbox_calls'] += 1
+                # Reproduces run5u (2101228e at t=60.634408): UI-task call to 0x111f48
+                # during active AudioEngine playback wedges q_mbox_empty=0 and stalls
+                # both worker and producer until 0x17 trips.
+                if cpu.mem_read(sym['g_xf2_producing'], 1)[0] != 0:
+                    put(queue + 0x1fc0, 0)
+                    st['mbox_wedged'] = True
+        elif addr == fn_decode:
+            if st['in_flight'] == 0:
+                st['in_flight'] = 1
+                st['cop_done'] = st['now'] + 5_000
+                uc.reg_write(UC_ARM_REG_R0, 1)
+            else:
+                uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == fn_ready:
+            if st['in_flight'] and st['now'] >= st['cop_done']:
+                st['in_flight'] = 0
+                put(cop + 4, read(cop + 4) + 1)
+                put(diag_dma + 8, st['now'])
+                uc.reg_write(UC_ARM_REG_R0, 1)
+            else:
+                uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == fn_eof:
+            uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x4001b410:
+            st['now'] += 5_000
+            put(timer, st['now'])
+            advance_dma()
+        elif addr == 0x4001b5b4:
+            put(engine + 0x1310, 1)
+            uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x14e8b8:
+            uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x4001b400:  # IRAM_PCMQ_START
+            st['next_dma'] = st['now'] + 23_220
+        elif addr == 0x4001da50:  # IRAM_PCMQ_ACQUIRE
+            found = 0
+            for _ in range(32):
+                idx = st['slot_idx'] & 31
+                st['slot_idx'] += 1
+                if cpu.mem_read(slots_meta + 16 * idx + 8, 1)[0] == 0:
+                    cpu.mem_write(slots_meta + 16 * idx + 8, b'\x01')
+                    found = slot_data + idx * 8192
+                    break
+            put(uc.reg_read(UC_ARM_REG_R1), found)
+        elif addr == 0x4001b4f0:  # IRAM_PCMQ_COMMIT
+            for i in range(32):
+                if cpu.mem_read(slots_meta + 16 * i + 8, 1)[0] == 1:
+                    cpu.mem_write(slots_meta + 16 * i + 8, b'\x09')
+                    break
+        elif addr == 0x20c88:
+            put(uc.reg_read(UC_ARM_REG_R1), slot_data)
+        elif addr == ev_sig:
+            put(queue + 0x1fc0, 0)
+        elif addr == ev_wait:
+            if st['mbox_wedged']:
+                uc.emu_stop()
+                return
+            put(queue + 0x1fc0, 1)
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+            uc.emu_stop()
+        elif addr == 0x1204f8:
+            put(engine + 0x2e08, read(engine + 0x2e08) + uc.reg_read(UC_ARM_REG_R1))
+
+    from unicorn.arm_const import (
+        UC_ARM_REG_R3, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+        UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12,
+    )
+    ALL_REGS = (
+        UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+        UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+        UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
+        UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR,
+    )
+    hook_addrs = [
+        0xf74, 0x111f48, fn_decode, fn_ready, fn_eof, 0x4001b410, 0x4001b5b4,
+        0x14e8b8, 0x4001b400, 0x4001da50, 0x4001b4f0, 0x20c88, ev_sig, ev_wait, 0x1204f8,
+    ]
+    hooks = [cpu.hook_add(UC_HOOK_CODE, h55, begin=a, end=a) for a in hook_addrs]
+    try:
+        prod_regs = {reg: 0 for reg in ALL_REGS}
+        prod_regs[UC_ARM_REG_CPSR] = 0x13
+        prod_regs[UC_ARM_REG_SP] = 0xf00000
+        prod_regs[UC_ARM_REG_LR] = stop
+        prod_regs[UC_ARM_REG_R0] = engine
+        prod_regs[UC_ARM_REG_R1] = codec
+        prod_regs[UC_ARM_REG_PC] = sym['hook_decode_loop']
+
+        wrk_regs = {reg: 0 for reg in ALL_REGS}
+        wrk_regs[UC_ARM_REG_CPSR] = 0x13
+        wrk_regs[UC_ARM_REG_SP] = 0xec0000
+        wrk_regs[UC_ARM_REG_R4] = queue
+        wrk_regs[UC_ARM_REG_PC] = 0x151324
+
+        def run_ctx(regs, budget):
+            for r, v in regs.items():
+                if r != UC_ARM_REG_PC:
+                    cpu.reg_write(r, v)
+            pc = regs[UC_ARM_REG_PC] | (1 if (regs[UC_ARM_REG_CPSR] & 0x20) else 0)
+            cpu.emu_start(pc, stop, count=budget)
+            for r in regs:
+                regs[r] = cpu.reg_read(r)
+
+        end_t = t0 + 1_200_000
+        for _ in range(4000):
+            if st['now'] >= end_t or st['rebt']:
+                break
+            if not st['mbox_wedged']:
+                run_ctx(prod_regs, 20000)
+            else:
+                st['now'] += 10_000
+                put(timer, st['now'])
+                advance_dma()
+            if st['rebt']:
+                break
+            if not st['mbox_wedged'] and read(sym['g_xf2_active']) and (read(queue + 0x1fc0) == 0 or wrk_regs[UC_ARM_REG_PC] != ev_wait):
+                run_ctx(wrk_regs, 120000)
+            if st['rebt']:
+                break
+            # Fire 50 ms UI timer tick (hook_ui_receive -> ui_receive_body) during active playback
+            if st['now'] >= st['next_ui']:
+                st['next_ui'] = st['now'] + 50_000
+                cpu.mem_write(sym['g_host_tick'], b'\x01')
+                st['in_ui_tick'] = True
+                cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+                cpu.reg_write(UC_ARM_REG_SP, 0xe80000)
+                cpu.reg_write(UC_ARM_REG_LR, stop)
+                cpu.reg_write(UC_ARM_REG_R0, ui_mbox)
+                cpu.reg_write(UC_ARM_REG_R1, ui_ev)
+                cpu.reg_write(UC_ARM_REG_R2, 0)
+                cpu.emu_start(sym['hook_ui_receive'], stop, count=40000)
+                st['in_ui_tick'] = False
+            if st['now'] >= st['next_sup']:
+                st['next_sup'] = st['now'] + 50_000
+                cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+                cpu.reg_write(UC_ARM_REG_SP, 0xe80000)
+                cpu.reg_write(UC_ARM_REG_LR, stop)
+                cpu.emu_start(sym['xf2_supervise'] | 1, stop, count=40000)
+            # Capture mid-playback XF2D snapshot once > 0.35 s into playback
+            if st['mid_diag_tag'] is None and st['now'] >= t0 + 350_000 and not st['mbox_wedged']:
+                out_len_ptr = 0x95f000
+                cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+                cpu.reg_write(UC_ARM_REG_SP, 0xe80000)
+                cpu.reg_write(UC_ARM_REG_LR, stop)
+                cpu.reg_write(UC_ARM_REG_R0, out_len_ptr)
+                cpu.emu_start(sym['xf2_diag_snapshot'] | 1, stop, count=40000)
+                dptr = cpu.reg_read(UC_ARM_REG_R0)
+                dlen = read(out_len_ptr)
+                raw = bytes(cpu.mem_read(dptr, dlen))
+                if dlen >= 452:
+                    st['mid_diag_tag'] = struct.unpack_from('<I', raw, 448)[0]
+                else:
+                    st['mid_diag_tag'] = -1
+    finally:
+        for h in hooks:
+            cpu.hook_del(h)
+
+    commits = read(telem + 56)
+    frames = read(pd + 0)
+    iters = read(pd + 36)
+    assert st['ui_mbox_calls'] == 0, (
+        f'REPO-055 FAIL: UI task called 0x111f48 (TPCMQUEUE SPSC mailbox) {st["ui_mbox_calls"]} times '
+        f'during active native start (frames={frames}, iters={iters}, commits={commits}, rebt={st["rebt"]:#x})')
+    assert not st['rebt'], f'REPO-055 FAIL: unexpected REBT {st["rebt"]:#x} during native start replay'
+    assert commits >= 35 and frames >= 50 and st['underruns'] == 0, (
+        f'REPO-055 FAIL: start replay stalled (frames={frames}, iters={iters}, commits={commits}, underruns={st["underruns"]})')
+    assert st['mid_diag_tag'] is not None and st['mid_diag_tag'] > 0, (
+        f'REPO-055 FAIL: XF2D v7 decode_exit_tag missing or zero ({st["mid_diag_tag"]})')
+    print(f'PASS REPO-055: native start replay with 50 ms UI ticks (frames={frames}, iters={iters}, '
+          f'commits={commits}, ui_mbox_calls=0, underruns=0, decode_exit_tag={st["mid_diag_tag"]})')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -6210,3 +6548,4 @@ if not baseline:
     repo049_per_insn_seek_invariant_and_debounce()
     repo051_scrub_168s_audio_watch_and_dead_dsar()
     repo053_track_end_crossfade_and_detail_crumbs()
+    repo055_start_replay_and_decode_exit_tag()
