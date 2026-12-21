@@ -90,6 +90,21 @@ def wait_device(probe):
     raise TimeoutError('Mini did not re-enumerate in expected mode')
 
 
+def wait_np_overlay(s, read_fn=state, timeout=1.5, interval=0.1):
+    """Re-read transient NP 'unknown' overlay for up to timeout s (no keys sent)."""
+    if s.get('screen_id') != NP or s.get('overlay') != 'unknown':
+        return s
+    deadline = time.monotonic() + timeout
+    while (s.get('screen_id') == NP and s.get('overlay') == 'unknown' and
+           not any(s.get(k) for k in ('physical_input', 'physical_key', 'physical_wheel', 'popup')) and
+           s.get('status', 0) == 0 and s.get('np_mode') not in (2, 3) and
+           s.get('overlay_view_id') not in (0x263a, 0x2637) and
+           time.monotonic() < deadline):
+        time.sleep(interval)
+        s = read_fn()
+    return s
+
+
 def disk(reboot=False):
     first = state()
     check(not any(first.get(k) for k in ('physical_input', 'physical_key', 'physical_wheel', 'popup')),
@@ -102,7 +117,10 @@ def disk(reboot=False):
     if reboot or first['screen_id'] != DISK:
         check(first['screen_id'] in (MAIN, NP, 0x334b, DISK), 'Need idle Main Menu or paused playback')
         if first['screen_id'] == NP:
-            check(first['overlay'] == 'progress', 'Unexpected overlay')
+            first = wait_np_overlay(first)
+            check(not any(first.get(k) for k in ('physical_input', 'physical_key', 'physical_wheel', 'popup')),
+                  'Unexpected input')
+            check(first['screen_id'] == NP and first['overlay'] == 'progress', 'Unexpected overlay')
         time.sleep(1)
         check(first == state(), 'Input or playback detected')
         old = locate()

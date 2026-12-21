@@ -42,7 +42,7 @@ volatile uint32_t g_xf2_block_max_usec __attribute__((section(".bss.host_arm")))
 volatile uint32_t g_xf2_block_over20 __attribute__((section(".bss.host_arm")));
 
 /* Never consult retained data for control decisions. */
-static volatile uint8_t g_xf2_disarming, g_xf2_producing;
+static volatile uint8_t g_xf2_disarming, g_xf2_producing, g_xf2_need_handback;
 static uint32_t g_xf2_disarm_since;
 extern uint32_t __play_stage;
 #define XF2_PLAY (*(volatile uint32_t *)((uintptr_t)&__play_stage | 0x10000000u))

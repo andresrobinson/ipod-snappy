@@ -94,3 +94,26 @@ def test_default_roots(monkeypatch, tmp_path):
     monkeypatch.setattr(d.ctl, 'find_mini_usb_dir', lambda: str(tmp_path))
     glob.return_value = [str(tmp_path / 'sg0')]
     assert d.ctl.find_mini_sg() == '/dev/sg0'
+
+
+def test_wait_np_overlay_rereads_unknown(monkeypatch):
+    t = [100.0]
+    monkeypatch.setattr(d.time, 'monotonic', lambda: t[0])
+    monkeypatch.setattr(d.time, 'sleep', lambda dt: t.__setitem__(0, t[0] + dt))
+    unk = dict(screen_id=d.NP, overlay='unknown', status=0, np_mode=255, overlay_view_id=0)
+    prog = dict(screen_id=d.NP, overlay='progress', status=0, np_mode=0, overlay_view_id=0x2634)
+    reads = Mock(side_effect=[unk, unk, prog])
+    got = d.wait_np_overlay(unk, read_fn=reads, timeout=1.5, interval=0.1)
+    assert got == prog and reads.call_count == 3
+
+    # Persistent unknown times out at 1.5 s and stays unknown for caller to fail.
+    t[0] = 200.0
+    stuck = Mock(return_value=unk)
+    got2 = d.wait_np_overlay(unk, read_fn=stuck, timeout=1.5, interval=0.5)
+    assert got2['overlay'] == 'unknown' and stuck.call_count == 3
+
+    # Unsafe flags are never retried.
+    rating = dict(unk, np_mode=2, overlay_view_id=0x263a)
+    no_read = Mock()
+    assert d.wait_np_overlay(rating, read_fn=no_read) == rating
+    no_read.assert_not_called()

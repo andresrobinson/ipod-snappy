@@ -1189,7 +1189,8 @@ static void xf2_mark_buffer(uint8_t *);
 static int xf2_on(void);
 static void __attribute__((target("thumb"),noinline)) xf2_track(void *,uint8_t *ctrl);
 static void __attribute__((target("thumb"),noinline)) xf2_open_mark(uint32_t step);
-static int __attribute__((target("thumb"),noinline)) xf2_decode(uint8_t *,uint32_t *,const gapless_entry_t *,uint32_t,uint64_t,uint64_t,uint64_t);
+static void __attribute__((target("thumb"),noinline)) xf2_handback(uint8_t *,uint8_t *);
+static int __attribute__((target("thumb"),noinline)) xf2_decode(uint8_t *,uint32_t *,const gapless_entry_t *,uint32_t,uint64_t *,uint64_t,uint64_t);
 static int xf2_fallback_drain(uint8_t *,uint32_t *,const gapless_entry_t *,uint32_t);
 extern uint32_t g_xf2_active;
 extern uint32_t g_xf2_stock_track;
@@ -1273,7 +1274,15 @@ static uint32_t g_dev_state_reply[8];
 /* Hook at 0x000a3e9c (replaces bl 0xd5658): runs unconditionally on every track start
  * (regardless of Sound Check On/Off) to classify continuous vs non-continuous next join.
  */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) xfade_track_start_body(void *player, uint8_t *ctrl);
 int hook_xfade_track_start_impl(void *player, uint8_t *ctrl) {
+    return xfade_track_start_body(player, ctrl);
+}
+static int xfade_track_start_body(void *player, uint8_t *ctrl) {
+#else
+int hook_xfade_track_start_impl(void *player, uint8_t *ctrl) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && ctrl != (uint8_t *)0) {
         const uint8_t *entry = *(const uint8_t *const *)(ctrl + 0x2a8u);
         const uint8_t *tr = entry ? *(const uint8_t *const *)(entry + 0x20u) : (const uint8_t *)0;
@@ -4624,7 +4633,15 @@ static int bcache_pick_slot(const uint8_t *db, uint32_t kind_arg) {
  * Returns >0 (cached count) on warm cache HIT (naked wrapper jumps to 0x48f5c),
  * or 0 on MISS (locks tdat and runs normal BuildBrowseList + hook_browse_end).
  */
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((target("thumb"),noinline)) browse_begin_body(void *tdat, uint8_t *db, uint32_t *arr, uint32_t kind_arg);
 uint32_t hook_browse_begin_impl(void *tdat, uint8_t *db, uint32_t *arr, uint32_t kind_arg) {
+    return browse_begin_body(tdat, db, arr, kind_arg);
+}
+static uint32_t browse_begin_body(void *tdat, uint8_t *db, uint32_t *arr, uint32_t kind_arg) {
+#else
+uint32_t hook_browse_begin_impl(void *tdat, uint8_t *db, uint32_t *arr, uint32_t kind_arg) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && browse_ensure_tables() != (browse_tables_t *)0) {
 #ifdef PATCH_LIVE_FB
         g_prof.browse_start_us = *(const volatile uint32_t *)0x60005010u;
@@ -5212,7 +5229,10 @@ int xf2_host_xf2_busy(void) {
 void xf2_host_finish_disarm(void) {
     extern uint32_t g_xf2_active;
     XF_XHNG = 0;
-    if (g_xf2_active) g_seamless_active = 0;
+    if (g_xf2_active || g_xf2_session_live || g_xf2_producing) {
+        g_xf2_need_handback = 1u;
+        g_seamless_active = 0;
+    }
     g_xf2_active = 0u;
     /* Reclaim session and COP gates immediately so stock takes over cleanly. */
     xf2_session_end();
@@ -5326,7 +5346,15 @@ __attribute__((naked)) void hook_b12_open(void) {
 #endif
 
 /* ---- Hook 9: direct playlist advance without IPC (0x0010d548, replaces bl 0x000fdd14) ---- */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) pre_advance_body(uint8_t *queue);
 int hook_pre_advance(uint8_t *queue) {
+    return pre_advance_body(queue);
+}
+static int pre_advance_body(uint8_t *queue) {
+#else
+int hook_pre_advance(uint8_t *queue) {
+#endif
     ensure_bss_init();
     B12_EVENT(5, g_last_engine, 0, 0, 0);
     if (g_seamless_active) {
@@ -5655,6 +5683,9 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
     ensure_bss_init();
     g_last_engine = engine;
 #ifdef PATCH_XFADE2
+    if (g_xf2_need_handback && !xf2_fs_hooks_armed()) {
+        xf2_handback(engine, *(uint8_t **)(engine + 0x2e80u));
+    }
     if (xf2_fs_hooks_armed()) {
         if (!xf2_capture_decode_gain(engine, codec)) {
             return;
@@ -5845,7 +5876,7 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
 
 #ifdef PATCH_XFADE2
     if (xf2_fs_hooks_armed() &&
-        xf2_decode(engine, codec, entry, pcm_bytes, decoded_bytes, pregap_bytes, end_bytes)) {
+        xf2_decode(engine, codec, entry, pcm_bytes, &decoded_bytes, pregap_bytes, end_bytes)) {
         return;
     }
 #endif
