@@ -370,6 +370,9 @@ static inline uint32_t xfade_sin_q15(uint32_t t_q15) {
  * Returns 1 if Track A -> Track B should crossfade (non-continuous join),
  * or 0 if last track in queue or continuous album-in-order join (keep 0 ms gapless).
  */
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static uint16_t loudness_lookup_album_slot(uint32_t tid);
 #ifdef PATCH_XFADE2
 __attribute__((target("thumb"),noinline))
@@ -762,6 +765,9 @@ static uint32_t udiv64_32(uint64_t num, uint32_t den) {
     return q;
 }
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static uint32_t fnv1a_utf16_ci(const uint8_t *buf, uint32_t byte_len) {
     if (buf == (const uint8_t *)0 || byte_len < 2u) return 0u;
     uint32_t h = 2166136261u;
@@ -866,6 +872,9 @@ uint8_t loudness_lookup_fmt_sr(uint32_t tid) {
     return 0u;
 }
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static uint16_t loudness_album_sc_from_slot(uint16_t slot1) {
     if (g_lt == (loud_tables_t *)0 || slot1 == 0u || slot1 > LOUD_ALBUM_SLOTS) return 0u;
     const loud_album_t *a = &g_loud_albums[slot1 - 1u];
@@ -1387,6 +1396,9 @@ static inline uint8_t norm_ch(uint8_t c) {
 }
 
 /* FNV-1a hash of the last 12 characters of an ASCII path (explicit length, trimming trailing NUL/space). */
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static uint32_t hash_path_ascii_len(const char *s, uint32_t len) {
     while (len > 0u && (s[len - 1u] == '\0' || s[len - 1u] == ' ')) len--;
     uint32_t start = (len > 12u) ? (len - 12u) : 0u;
@@ -1453,7 +1465,15 @@ static int table_lookup(uint32_t key, uint32_t *out_pregap, uint32_t *out_sample
 /* ---- Hook 1: mhit parser (0x000b0470, replaces bl 0x0003f4c4) ---- */
 #endif /* PATCH_GAPLESS */
 #if defined(PATCH_GAPLESS) || defined(PATCH_LOUDNESS)
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) mhit_parsed_body(uint8_t *mhit, uint32_t read_len, uint32_t hdr_len);
 void hook_mhit_parsed(uint8_t *mhit, uint32_t read_len, uint32_t hdr_len) {
+    mhit_parsed_body(mhit, read_len, hdr_len);
+}
+static void mhit_parsed_body(uint8_t *mhit, uint32_t read_len, uint32_t hdr_len) {
+#else
+void hook_mhit_parsed(uint8_t *mhit, uint32_t read_len, uint32_t hdr_len) {
+#endif
     ensure_bss_init();
 #ifdef PATCH_GAPLESS
     if (read_len >= 0xd0u) {
@@ -1500,6 +1520,9 @@ int hook_location_parsed(void *track, const char *path, uint32_t len) {
     return STOCK_SET_LOCATION(track, path, len);
 }
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static void mfil_cache_set(uint32_t mfil_obj, uint32_t pregap, uint32_t samplecount
 #ifdef PATCH_XFADE2
                            ,uint32_t source_key
@@ -1574,7 +1597,15 @@ static uint32_t parse_leading_decimal_auto(const uint8_t *p, uint32_t max_chars)
  * For iTunesDB tracks ('MFIL'), Apple replaces the real path (r4+4) with "<mfil_obj>.m4a"
  * where mfil_obj = *(uint32_t *)(r4 + 0x110). Capture the mapping right here before conversion.
  */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) mfil_queue_body(const char *path_in_r4, void *dst_pstr, uint32_t max_len);
 void hook_mfil_queue(const char *path_in_r4, void *dst_pstr, uint32_t max_len) {
+    mfil_queue_body(path_in_r4, dst_pstr, max_len);
+}
+static void mfil_queue_body(const char *path_in_r4, void *dst_pstr, uint32_t max_len) {
+#else
+void hook_mfil_queue(const char *path_in_r4, void *dst_pstr, uint32_t max_len) {
+#endif
     ensure_bss_init();
 #ifdef PATCH_XFADE2
     xf2_open_mark(2u);
@@ -2697,7 +2728,15 @@ void hook_np_scroll_reset(uint8_t *w, uint32_t is_pause) {
  * When any NP line wraps back to x=0 (is_pause==1, scroll_x==0), hold it cleanly at x=0
  * until all active scrolling NP siblings also arrive at x=0, then start one shared 5s pause.
  */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) np_scroll_tick_body(uint8_t *w, uint32_t is_pause);
 void hook_np_scroll_tick(uint8_t *w, uint32_t is_pause) {
+    np_scroll_tick_body(w, is_pause);
+}
+static void np_scroll_tick_body(uint8_t *w, uint32_t is_pause) {
+#else
+void hook_np_scroll_tick(uint8_t *w, uint32_t is_pause) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && w != (uint8_t *)0) {
         uint16_t wid = *(const uint16_t *)(w + 0x1cu);
         if (wid >= 0x3320u && wid <= 0x3322u) {
@@ -2933,7 +2972,15 @@ void hook_lcd_blit(void *a, int32_t *rect, int c) {
 
 #if defined(PATCH_NOWPLAYING) || defined(PATCH_LIKED) || defined(PATCH_SHUFFLELIKED)
 /* Hook at 0x0003c858 inside NowPlaying::AdjustRating (replaces bl 0x000c3ef4) */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) rating_commit_body(void *db, uint32_t track_idx, void *rec_in_np);
 int hook_rating_commit(void *db, uint32_t track_idx, void *rec_in_np) {
+    return rating_commit_body(db, track_idx, rec_in_np);
+}
+static int rating_commit_body(void *db, uint32_t track_idx, void *rec_in_np) {
+#else
+int hook_rating_commit(void *db, uint32_t track_idx, void *rec_in_np) {
+#endif
     int ret = STOCK_COMMIT_RATING(db, track_idx, rec_in_np);
     if (g_boot_inited == 0xCAFEBABEu && rec_in_np != (void *)0) {
         uint8_t *np = (uint8_t *)rec_in_np - 0x20u;
@@ -4564,6 +4611,9 @@ static XF2_THUMB int coll_cmp_unified(const uint16_t *s1, uint32_t n1,
     return 0;
 }
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static int utf16_eq_ci_trimmed(const uint16_t *s1, uint32_t n1,
                                const uint16_t *s2, uint32_t n2) {
     if (s1 == (const uint16_t *)0 || s2 == (const uint16_t *)0) return 0;
@@ -5250,7 +5300,6 @@ int xf2_host_playback_active(void) {
 }
 
 int xf2_host_xf2_busy(void) {
-    extern volatile uint32_t g_xf2_busy;
     return g_xf2_producing || g_xf2_busy != 0u;
 }
 

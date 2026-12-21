@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check a local XF2 reset image or run one supervised hang test."""
 import argparse
+import errno
 import hashlib
 from concurrent.futures import Future
 from pathlib import Path
@@ -14,6 +15,7 @@ import mini_xf2_arm as xf
 import mini_xf2_device_test as device
 
 RECOVERY_SECONDS = 90
+NODE_RETRY_SECONDS = 5.0
 XF2_SHA256 = device.TEST
 TYPES = {1: 'IRQ mask', 2: 'worker wait', 3: 'decoder', 4: 'USB', 0x12: 'COP sleep', 0x16: 'AAC COP publication'}
 MANUAL = ('No retry. Unlock Hold, then hold Menu + Select until the Apple logo appears. '
@@ -96,6 +98,7 @@ def recover(kind, original, start, current, recovery_only=False):
     previous = original
     changes = 0
     booted = False
+    node_retry_deadline = None
     while True:
         if not current or current == original:
             time.sleep(0.1)
@@ -107,7 +110,9 @@ def recover(kind, original, start, current, recovery_only=False):
                 raise RuntimeError('More than three USB generation changes')
             previous = current
             booted = False
-            print(f'Re-enumerated after {time.monotonic() - start:.2f} s '
+            now = time.monotonic()
+            node_retry_deadline = now + NODE_RETRY_SECONDS
+            print(f'Re-enumerated after {now - start:.2f} s '
                   f'(generation {changes})', flush=True)
         try:
             sg = xf.find_sg()
@@ -119,9 +124,16 @@ def recover(kind, original, start, current, recovery_only=False):
         except ctl.AmbiguousMini:
             raise
         except (RuntimeError, OSError) as exc:
-            # Nodes can lag enumeration. The stock loader rejects vendor reads.
+            # Nodes can lag enumeration or briefly return EACCES/ENOENT during udev setup.
+            # The stock loader rejects vendor reads.
             message = str(exc)
-            pending = message.startswith(('Missing Mini node', 'SG_IO error: status=2 '))
+            udev_race = False
+            if isinstance(exc, OSError) and exc.errno in (errno.EACCES, errno.ENOENT):
+                now = time.monotonic()
+                if node_retry_deadline is None:
+                    node_retry_deadline = now + NODE_RETRY_SECONDS
+                udev_race = now < node_retry_deadline
+            pending = udev_race or message.startswith(('Missing Mini node', 'SG_IO error: status=2 '))
             if not (pending or isinstance(exc, OSError) or message.startswith(
                     ('SG_IO error:', 'iPod Mini 2G (05ac:1205) not found', 'Pinned Mini not found'))):
                 raise
@@ -129,7 +141,7 @@ def recover(kind, original, start, current, recovery_only=False):
             if latest == current:
                 if not pending:
                     raise
-                time.sleep(0.25)
+                time.sleep(0.1 if udev_race else 0.25)
                 latest = generation()
             current = latest
             continue

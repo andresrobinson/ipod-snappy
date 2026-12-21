@@ -77,6 +77,81 @@ class HangTest(unittest.TestCase):
             h.inject(1, 'old', 'sg')
         self.send.assert_called_once()
 
+    def test_recover_retries_udev_eacces_and_enoent_up_to_5s(self):
+        import errno
+        self.device.side_effect = ['old', 'new', 'new', 'new', 'new', 'new', 'new', 'new']
+        self.status.side_effect = [
+            PermissionError(errno.EACCES, 'Permission denied', '/dev/sg2'),
+            FileNotFoundError(errno.ENOENT, 'No such file or directory', '/dev/sg2'),
+            dict(IDLE, last_fault=3),
+        ]
+        with redirect_stdout(StringIO()):
+            h.recover(3, 'old', 0.0, 'new')
+        self.assertEqual(self.status.call_count, 3)
+
+    def test_recover_fails_after_5s_udev_eacces(self):
+        import errno
+        t = [0.0]
+
+        def fake_monotonic():
+            val = t[0]
+            t[0] += 2.0
+            return val
+
+        self.device.return_value = 'new'
+        self.status.side_effect = PermissionError(errno.EACCES, 'Permission denied', '/dev/sg2')
+        with patch.object(h.time, 'monotonic', side_effect=fake_monotonic), \
+                redirect_stdout(StringIO()):
+            with self.assertRaises(PermissionError):
+                h.recover(3, 'old', 0.0, 'new')
+
+
+def test_open_device_node_retries_eacces_enoent(monkeypatch):
+    import errno
+    import os
+    import pytest
+    import ipod_ctl as ctl
+
+    calls = []
+    now = [0.0]
+
+    def fake_monotonic():
+        return now[0]
+
+    def fake_sleep(dt):
+        now[0] += dt
+
+    def fake_open(path, flags):
+        calls.append((path, flags))
+        if len(calls) == 1:
+            raise PermissionError(errno.EACCES, 'Permission denied', path)
+        if len(calls) == 2:
+            raise FileNotFoundError(errno.ENOENT, 'No such file or directory', path)
+        return 42
+
+    monkeypatch.setattr(ctl.time, 'monotonic', fake_monotonic)
+    monkeypatch.setattr(ctl.time, 'sleep', fake_sleep)
+    monkeypatch.setattr(ctl.os, 'open', fake_open)
+    assert ctl.open_device_node('/dev/sg2', os.O_RDWR, timeout_s=5.0, interval_s=0.1) == 42
+    assert len(calls) == 3
+
+    # Persistent EACCES raises once 5 s deadline expires.
+    now[0] = 0.0
+    monkeypatch.setattr(ctl.os, 'open', lambda p, f: (_ for _ in ()).throw(
+        PermissionError(errno.EACCES, 'Permission denied', p)))
+    with pytest.raises(PermissionError):
+        ctl.open_device_node('/dev/sg2', os.O_RDWR, timeout_s=5.0, interval_s=0.5)
+    assert now[0] >= 5.0
+
+    # Non-retryable OSError (e.g. EBUSY) fails immediately without sleeping.
+    now[0] = 0.0
+    monkeypatch.setattr(ctl.os, 'open', lambda p, f: (_ for _ in ()).throw(
+        OSError(errno.EBUSY, 'Device or resource busy', p)))
+    with pytest.raises(OSError) as excinfo:
+        ctl.open_device_node('/dev/sg2', os.O_RDWR, timeout_s=5.0, interval_s=0.5)
+    assert excinfo.value.errno == errno.EBUSY
+    assert now[0] == 0.0
+
 
 def test_offline_image_check(tmp_path, monkeypatch):
     import pytest

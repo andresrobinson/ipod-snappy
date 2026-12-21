@@ -9,7 +9,7 @@ Commands:
   goto <row> [--select]          Closed-loop scroll to exact highlighted row (optional Select)
   eject                          Eject Disk Mode into normal UI (keep USB F7 channel alive)
 """
-import argparse, ctypes, fcntl, glob, os, struct, subprocess, sys, time
+import argparse, ctypes, errno, fcntl, glob, os, struct, subprocess, sys, time
 
 from pathlib import Path
 
@@ -104,6 +104,27 @@ def mini_node(kind):
     return os.path.join(os.getenv('IPOD_DEV_ROOT', '/dev'), os.path.basename(nodes[0]))
 
 
+NODE_OPEN_TIMEOUT_S = 5.0
+NODE_OPEN_RETRY_INTERVAL_S = 0.1
+
+
+def open_device_node(path, flags=os.O_RDWR, *, timeout_s=NODE_OPEN_TIMEOUT_S,
+                     interval_s=NODE_OPEN_RETRY_INTERVAL_S):
+    """Open an sg/blk device node, retrying EACCES/ENOENT for up to timeout_s
+    to ride out transient udev permission/creation races after USB re-enumeration."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            return os.open(path, flags)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.ENOENT):
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(interval_s, remaining))
+
+
 def find_mini_sg():
     return mini_node('scsi_generic/sg*')
 
@@ -156,7 +177,7 @@ def sg_exec(sg_path, cdb, rx_len=0, timeout_ms=5000, *, input_guard=None):
     hdr.sbp = ctypes.addressof(sense_buf)
     hdr.timeout = timeout_ms
 
-    fd = os.open(sg_path, os.O_RDWR)
+    fd = open_device_node(sg_path, os.O_RDWR)
     try:
         if find_mini_sg() != sg_path:
             raise GuardFailure('Mini SG device changed')

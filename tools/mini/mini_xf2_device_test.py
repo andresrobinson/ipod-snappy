@@ -211,7 +211,8 @@ def compare(a, b):
 
 def partition(b):
     unmounted(b)
-    with open(b+'1', 'rb', buffering=0) as f:
+    fd = ctl.open_device_node(b + '1', os.O_RDONLY)
+    with os.fdopen(fd, 'rb', buffering=0) as f:
         os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
         data = f.read(PART_SIZE + 512)
     check(len(data) == PART_SIZE, 'Wrong partition size or short read')
@@ -242,7 +243,7 @@ def write_and_boot(b, image, original):
     check(0 < len(image) <= PART_SIZE, 'Bad image length')
     # Open only the pinned, unmounted first partition. Check its identity
     # again after exclusive open, before the first byte can be written.
-    fd = os.open(b+'1', os.O_RDWR | os.O_EXCL)
+    fd = ctl.open_device_node(b + '1', os.O_RDWR | os.O_EXCL)
     with os.fdopen(fd, 'r+b', buffering=0) as target:
         check(ctl.find_mini_blk() == b and Path(b+'1').is_block_device() and
               os.fstat(fd).st_rdev == Path(b+'1').stat().st_rdev and

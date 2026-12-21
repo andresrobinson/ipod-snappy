@@ -23,7 +23,20 @@ enum xf2_decline {
 };
 static volatile uint8_t g_xf2_track_owner, g_xf2_decline_reason;
 static volatile uint32_t g_xf2_ui_at, g_xf2_worker_at, g_xf2_decode_at;
-static volatile uint32_t g_xf2_usb_at, g_xf2_pool_wait;
+static volatile uint32_t g_xf2_usb_at;
+/* Uncached cross-core sync line for busy/sleeping/polling/pool_wait so
+ * producer, worker, and CPU IRQ supervisor always observe coherent state. */
+typedef struct {
+    uint32_t busy, sleeping, polling, pool_wait;
+    uint32_t pad[4];
+} xf2_sync_t;
+static xf2_sync_t g_xf2_sync_raw __attribute__((used,aligned(32)));
+__asm__(".equ g_xf2_sync_uc, g_xf2_sync_raw + 0x10000000");
+extern volatile xf2_sync_t g_xf2_sync_uc;
+#define g_xf2_busy      (g_xf2_sync_uc.busy)
+#define g_xf2_sleeping  (g_xf2_sync_uc.sleeping)
+#define g_xf2_polling   (g_xf2_sync_uc.polling)
+#define g_xf2_pool_wait (g_xf2_sync_uc.pool_wait)
 /* Isolate the uncached enable from dirty BSS and cached writers. The
  * loader supplies zero even before force_bss_init. Keep outstanding
  * transactions covered until the final DSAR acknowledgement. */
@@ -36,8 +49,6 @@ volatile uint32_t xf2_cop_watch[8] __attribute__((aligned(32)));
 /* Valid only during the synchronous stock decode call. */
 static volatile uint8_t *volatile g_xf2_stock_loop;
 extern uint32_t g_xf2_active;
-extern volatile uint32_t g_xf2_busy;
-extern volatile uint32_t g_xf2_sleeping;
 
 #define XF_REG(a) (*(volatile uint32_t *)(a))
 /* Stock 105de4 -> 14aec0, pin 0x23 (GPIOD input bit 3). */

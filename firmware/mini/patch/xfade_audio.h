@@ -36,6 +36,9 @@ typedef struct {
     uint32_t read_offset, started, paused, low_water, emergencies, joins, mixed, starved;
     /* Shared saturation counter on its own cache line. */
     uint64_t saturations __attribute__((aligned(32)));
+    /* Atomic seek/reset generation seqlock (odd = reset/init in progress, even = stable).
+     * Never zeroed by xf_audio_init so cross-core observers always detect transitions. */
+    uint32_t gen __attribute__((aligned(32)));
 } __attribute__((aligned(32))) xf_audio;
 #define XF_B_READY_FRAMES(rate) XF_AUDIO_BLOCK
 static inline void xf_audio_bind_fade(xf_audio_source *a, uint32_t b_end) {
@@ -74,18 +77,34 @@ static inline void xf_audio_heard(xf_audio *s,xf_audio_source *b,uint32_t bucket
 #define XF_AUDIO_NOINLINE
 #endif
 static inline XF_AUDIO_THUMB int xf_audio_account_ok(const xf_audio *s) {
-    uint32_t active=s->writer-s->reader;
-    if(active>2u)return 0;
-    if(!active)return 1;
-    const xf_audio_source *a=&s->sources[s->reader&1u];
-    if(a->consumed>a->published || a->published>a->end)return 0;
-    uint32_t u=a->published-a->consumed;
-    if(active>1u) {
-        const xf_audio_source *b=&s->sources[(s->reader+1u)&1u];
-        if(b->consumed>b->published || b->published>b->end)return 0;
-        u+=b->published;
+    const volatile xf_audio *vs = s;
+    uint32_t g1 = vs->gen;
+    if (g1 & 1u) return 1;
+    __asm__ volatile("" ::: "memory");
+    uint32_t writer = vs->writer;
+    uint32_t reader = vs->reader;
+    uint32_t active = writer - reader;
+    uint32_t a_pub = 0, a_con = 0, a_end = 0;
+    uint32_t b_pub = 0, b_con = 0, b_end = 0;
+    if (active <= 2u && active > 0u) {
+        const volatile xf_audio_source *a = &vs->sources[reader & 1u];
+        a_pub = a->published; a_con = a->consumed; a_end = a->end;
+        if (active > 1u) {
+            const volatile xf_audio_source *b = &vs->sources[(reader + 1u) & 1u];
+            b_pub = b->published; b_con = b->consumed; b_end = b->end;
+        }
     }
-    return u<=XF_AUDIO_CAP;
+    __asm__ volatile("" ::: "memory");
+    if (vs->gen != g1) return 1;
+    if (active > 2u) return 0;
+    if (!active) return 1;
+    if (a_con > a_pub || a_pub > a_end) return 0;
+    uint32_t u = a_pub - a_con;
+    if (active > 1u) {
+        if (b_con > b_pub || b_pub > b_end) return 0;
+        u += b_pub;
+    }
+    return u <= XF_AUDIO_CAP;
 }
 static inline XF_AUDIO_THUMB uint32_t xf_audio_used(const xf_audio *s) {
     uint32_t active=s->writer-s->reader;
@@ -96,13 +115,19 @@ static inline XF_AUDIO_THUMB uint32_t xf_audio_used(const xf_audio *s) {
     return u;
 }
 static inline void xf_audio_init(xf_audio *s, uint32_t epoch) {
-    /* Fence accounting readers before zeroing sources/writer/reader so a
-     * cross-core or IRQ observer never sees transient consumed > published. */
-    s->cancelled=1;
+    /* Atomic generation switch: publish an odd generation tagged with epoch
+     * before zeroing, preserve gen across the zero pass, then publish even. */
+    volatile uint32_t *gp = (volatile uint32_t *)&s->gen;
+    uint32_t base = epoch << 16;
+    *gp = base | 1u;
     __asm__ volatile("" ::: "memory");
+    s->cancelled=1;
     s->writer=0;s->reader=0;
     __asm__ volatile("" ::: "memory");
-    *s=(xf_audio){0};s->epoch=epoch;s->low_water=XF_AUDIO_CAP;
+    __builtin_memset(s, 0, __builtin_offsetof(xf_audio, gen));
+    s->epoch=epoch;s->low_water=XF_AUDIO_CAP;
+    __asm__ volatile("" ::: "memory");
+    *gp = base | 2u;
 }
 static inline xf_audio_source *xf_audio_current(xf_audio *s) {
     return &s->sources[s->reader&1u];
@@ -114,6 +139,10 @@ static inline uint32_t xf_audio_index(uint32_t base, uint32_t position) {
 static inline int xf_audio_begin(xf_audio *s, uint32_t end, uint32_t rate,
                                 uint16_t gain, int eligible, int successor) {
     if (s->cancelled || s->writer-s->reader>=2u || !end || !xf_rate_valid(rate) || gain>32768u) return 0;
+    volatile uint32_t *gp = (volatile uint32_t *)&s->gen;
+    uint32_t odd = (*gp + 1u) | 1u;
+    *gp = odd;
+    __asm__ volatile("" ::: "memory");
     uint32_t next_id=s->writer+1u;
     xf_audio_source *a=&s->sources[s->writer&1u];
     *a=(xf_audio_source){0};a->id=next_id;a->base=s->write_offset;
@@ -121,6 +150,8 @@ static inline int xf_audio_begin(xf_audio *s, uint32_t end, uint32_t rate,
     xf_audio_bind_fade(a,end);
     __asm__ volatile("" ::: "memory");
     s->writer=next_id;
+    __asm__ volatile("" ::: "memory");
+    *gp = odd + 1u;
     return 1;
 }
 static inline XF_AUDIO_THUMB uint32_t xf_audio_room(const xf_audio *s) {
@@ -321,7 +352,12 @@ static inline uint32_t xf_audio_render(xf_audio *s, const int16_t *arena,
 }
 static inline void xf_audio_pause(xf_audio *s,int paused) {s->paused=paused!=0;}
 /* Fence inputs first. Storage stays pinned until downstream/worker ack. */
-static inline void xf_audio_cancel(xf_audio *s) {s->cancelled=1;}
+static inline void xf_audio_cancel(xf_audio *s) {
+    volatile uint32_t *gp = (volatile uint32_t *)&s->gen;
+    *gp = (*gp + 1u) | 1u;
+    __asm__ volatile("" ::: "memory");
+    s->cancelled=1;
+}
 static inline int xf_audio_cancel_ack(xf_audio *s,uint32_t epoch,int worker_idle,int downstream_flushed) {
     if(!s->cancelled || epoch==s->epoch || !worker_idle || !downstream_flushed)return 0;
     xf_audio_init(s,epoch);return 1;

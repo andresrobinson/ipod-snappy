@@ -14,8 +14,8 @@ import ipod_ctl as c  # noqa: E402
 
 SERIAL = c.MINI_SERIAL
 MAGIC = 0x58463244  # "XF2D"
-VERSION = 5
-DIAG_WORDS = 106
+VERSION = 6
+DIAG_WORDS = 112
 DIAG_SIZE = DIAG_WORDS * 4
 PLAY_TAG = 0x58465000
 FAULT_TAG = 0x5846E000
@@ -29,6 +29,7 @@ WAIT_REASON_NAMES = {
     4: "source_wait",
     5: "tail_drain",
     6: "idle_other",
+    7: "pool",
 }
 DECLINE_NAMES = {
     0: "none",
@@ -65,7 +66,7 @@ def vendor42(tag: bytes) -> bytes:
 
 
 def decode_diag(raw: bytes) -> dict:
-    """Decode a 424-byte F7 42 XF2D v5 snapshot into a structured dict."""
+    """Decode a 448-byte F7 42 XF2D v6 snapshot into a structured dict."""
     if len(raw) < DIAG_SIZE:
         raise RuntimeError(f"truncated XF2D snapshot ({len(raw)} bytes, expected {DIAG_SIZE})")
     w = struct.unpack_from(f"<{DIAG_WORDS}I", raw)
@@ -226,6 +227,13 @@ def decode_diag(raw: bytes) -> dict:
         "decode_wait_reason_name": WAIT_REASON_NAMES.get(
             wait_reason, f"unknown({wait_reason})"
         ),
+        # Worker CPU time, producer wait breakdown, and arena target (v6)
+        "worker_cpu_us": w[106],
+        "wait_cop_flight_us": w[107],
+        "wait_pool_us": w[108],
+        "wait_arena_full_us": w[109],
+        "wait_other_us": w[110],
+        "arena_target": w[111],
     }
 
 
