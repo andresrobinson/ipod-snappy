@@ -1,4 +1,4 @@
-# Video 5.5G · 1.3 · Snappy 0.8.11
+# Video 5.5G · 1.3 · Snappy 0.8.12
 
 > [!WARNING]
 > Vibe-coded, experimental and unsupported. It can brick this iPod or corrupt its library. See the [disclaimer](../README.md).
@@ -21,19 +21,30 @@
 | crossfade | Overlap eligible tracks | 4 s | Playback → Crossfade |
 | boot_guard | Defer initialization and bound USB waits | On | Build |
 | live_fb, transition_trace | Input, state and event log | On | Build |
-| album_rows, main_playlists, screenshot | Cover rows, playlist shortcuts and screen reads | Test only | Build |
+| album_rows, main_playlists, screenshot | Cover rows, playlist shortcuts and screen reads | On | Build |
+
+## 0.8.12
+
+Now Playing closes the bottom edge of the artwork frame at row 178 and aligns the frame flush with the progress bar at x=17. Album cover rows, Main Menu playlist shortcuts and framebuffer screenshots are now part of the release image, and the separate albpl11 test build is retired. The release build matches albpl11 at every patch site and differs only in its embedded version label (`Snappy 0.8.12 Video`).
+
+All device gates passed on 2026-12-20 on the albpl11 build:
+
+- **Visual sweep** against the albpl10 baseline: 48 of 48 screens matched, with only the two Now Playing screens differing for track and time and the closed row-178 frame edge confirmed (after one unstable-snapshot read flake at 36/48 on the first run, the rerun was clean).
+- **Burst stress** (seed 119): passed with 17,762 inputs over 45 minutes, 4.28 s maximum settle time, 0 runway fallbacks and 0 fade aborts (8,857 busy key refusals, about 50% as on earlier builds).
+- **Album cover rows**: 601 of 601 passed with 0 failures.
+- **Likes and library audit** before and after: 2,120 liked tracks, ratings unchanged, 6,953 play counts and volume 170.
 
 ## How this firmware is patched
 
-Run `firmware/video/build.sh` with [VIDEO_STOCK](how-it-works.md#inputs). The release uses [0.8.11](../firmware/video/VERSION). The [build script](../firmware/video/build.sh) labels the second image **0.8.12 TEST albpl11** and adds album rows, Main Menu playlist shortcuts and screenshots. Compare both images with [the release hashes](../firmware/releases.sha256). Only the 64 MB model is targeted.
+Run `firmware/video/build.sh` with [VIDEO_STOCK](how-it-works.md#inputs). The release uses [0.8.12](../firmware/video/VERSION) and matches [the release hashes](../firmware/releases.sha256). Only the 64 MB model is targeted.
 
-The [patcher](../firmware/video/patch/apply_patch.py) grows the PortalPlayer OS from `0x735A00` to `0x755A00`. The extra 128 KiB holds the linked [code](../firmware/video/patch/snappy.c) and constants. Add `0x4600` to a site for its file position. Tables show hexadecimal words, branch targets and pointer destinations. BL calls a hook. B transfers control without setting a return address. Test lines give the replacement and entry for albpl11 when linking moves a hook. The release changes 154 sites and albpl11 changes 163.
+The [patcher](../firmware/video/patch/apply_patch.py) grows the PortalPlayer OS from `0x735A00` to `0x755A00`. The extra 128 KiB holds the linked [code](../firmware/video/patch/snappy.c) and constants. Add `0x4600` to a site for its file position. Tables show hexadecimal words, branch targets and pointer destinations. BL calls a hook. B transfers control without setting a return address. The release changes 163 sites.
 
 ### Screen gallery
 
 ![Main, Music, Settings, Liked, Recently Added, artist albums, Daily Mixes, Top Songs and On Repeat](images/video-screens.png)
 
-These framebuffer captures come from the albpl10 test sweep. The Albums comparison also uses that sweep. Cover rows and the extra playlist shortcuts are test features. The Options example comes from the four-action Radio check.
+These framebuffer captures come from the albpl10 test sweep. The Albums comparison also uses that sweep. Cover rows and the extra playlist shortcuts are included in the 0.8.12 release. The Options example comes from the four-action Radio check.
 
 ### Measurement notes
 
@@ -68,12 +79,12 @@ Keep the task call intact through a wrapper. Extend only the displayed version.
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x186B84` | `EBFE571F` → `EB170157` | BL `0x7470E8` · `snappy.c:hook_boot_init`<br>Test `EB170CC8` · BL `0x749EAC` |
-| `0x09EEB8` | `EBFFCEA2` → `EB1A95B7` | BL `0x74459C` · `snappy.c:hook_about_version`<br>Test `EB1AA095` · BL `0x747114` |
+| `0x186B84` | `EBFE571F` → `EB170CC8` | BL `0x749EAC` · `snappy.c:hook_boot_init` |
+| `0x09EEB8` | `EBFFCEA2` → `EB1AA095` | BL `0x747114` · `snappy.c:hook_about_version` |
 
 ### Settings / defaults
 
-Both builds include the label.
+The release build includes the label.
 
 ### Measured effect
 
@@ -224,7 +235,7 @@ Copy eight words per burst. Branch around the old loop after the hook.
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
 | `0x11DB6C` | `B4961004` → `EA000002` | `apply_patch.py:main` |
-| `0x11DB68` | `E150000A` → `EB188C1B` | BL `0x740BDC` · `snappy.c:hook_fast_bitblt_row`<br>Test `EB1896F3` · BL `0x74373C` |
+| `0x11DB68` | `E150000A` → `EB1896F3` | BL `0x74373C` · `snappy.c:hook_fast_bitblt_row` |
 
 ### Settings / defaults
 
@@ -254,9 +265,9 @@ Reuse edge masks. Fill in bursts and process two pixels together. Skip transpare
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x121268` | `E3550000` → `EA188E12` | B `0x744AB8` · `snappy.c:hook_fast_fillrect_copy`<br>Test `EA189931` · B `0x747734` |
-| `0x109B24` | `E3550000` → `EA18EC1B` | B `0x744B98` · `snappy.c:hook_fast_glyph_or`<br>Test `EA18F73A` · B `0x747814` |
-| `0x109C2C` | `E3550000` → `EA18EC2E` | B `0x744CEC` · `snappy.c:hook_fast_glyph_and`<br>Test `EA18F74D` · B `0x747968` |
+| `0x121268` | `E3550000` → `EA189931` | B `0x747734` · `snappy.c:hook_fast_fillrect_copy` |
+| `0x109B24` | `E3550000` → `EA18F73A` | B `0x747814` · `snappy.c:hook_fast_glyph_or` |
+| `0x109C2C` | `E3550000` → `EA18F74D` | B `0x747968` · `snappy.c:hook_fast_glyph_and` |
 
 ### Settings / defaults
 
@@ -286,12 +297,12 @@ Shift reusable rows in memory. Clip the three Paint callbacks to the exposed ban
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x141F04` | `EB033E83` → `EB180BEA` | BL `0x744EB4` · `snappy.c:hook_update_fillwhite`<br>Test `EB181709` · BL `0x747B30` |
-| `0x66B6B0` | `0017F6A4` → `00744E50` | ptr `0x744E50` · `snappy.c:hook_quicknav_set`<br>Test `00747ACC` · ptr `0x747ACC` |
-| `0x66B7F0` | `0017F6A4` → `00744E50` | ptr `0x744E50` · `snappy.c:hook_quicknav_set`<br>Test `00747ACC` · ptr `0x747ACC` |
-| `0x6671E8` | `0023B024` → `0074514C` | ptr `0x74514C` · `snappy.c:hook_menulist_paint`<br>Test `0074BEAC` · ptr `0x74BEAC` |
-| `0x6772FC` | `0023B024` → `0074514C` | ptr `0x74514C` · `snappy.c:hook_menulist_paint`<br>Test `0074BEAC` · ptr `0x74BEAC` |
-| `0x677624` | `0023B024` → `0074514C` | ptr `0x74514C` · `snappy.c:hook_menulist_paint`<br>Test `0074BEAC` · ptr `0x74BEAC` |
+| `0x141F04` | `EB033E83` → `EB181709` | BL `0x747B30` · `snappy.c:hook_update_fillwhite` |
+| `0x66B6B0` | `0017F6A4` → `00747ACC` | ptr `0x747ACC` · `snappy.c:hook_quicknav_set` |
+| `0x66B7F0` | `0017F6A4` → `00747ACC` | ptr `0x747ACC` · `snappy.c:hook_quicknav_set` |
+| `0x6671E8` | `0023B024` → `0074BEAC` | ptr `0x74BEAC` · `snappy.c:hook_menulist_paint` |
+| `0x6772FC` | `0023B024` → `0074BEAC` | ptr `0x74BEAC` · `snappy.c:hook_menulist_paint` |
+| `0x677624` | `0023B024` → `0074BEAC` | ptr `0x74BEAC` · `snappy.c:hook_menulist_paint` |
 
 ### Settings / defaults
 
@@ -381,9 +392,9 @@ Mark bulk entry, clear once and restore ordinary handling on exit.
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x0938BC` | `EB004E4F` → `EB1AC36B` | BL `0x744670` · `snappy.c:hook_fq_enter`<br>Test `EB1ACE49` · BL `0x7471E8` |
-| `0x0D671C` | `EB00F428` → `EB19B7F1` | BL `0x7446E8` · `snappy.c:hook_fq_clear48`<br>Test `EB19C2CF` · BL `0x747260` |
-| `0x093A18` | `EA009940` → `EA1AC324` | B `0x7446B0` · `snappy.c:hook_fq_exit`<br>Test `EA1ACE02` · B `0x747228` |
+| `0x0938BC` | `EB004E4F` → `EB1ACE49` | BL `0x7471E8` · `snappy.c:hook_fq_enter` |
+| `0x0D671C` | `EB00F428` → `EB19C2CF` | BL `0x747260` · `snappy.c:hook_fq_clear48` |
+| `0x093A18` | `EA009940` → `EA1ACE02` | B `0x747228` · `snappy.c:hook_fq_exit` |
 
 ### Settings / defaults
 
@@ -413,11 +424,11 @@ Stamp the unfiltered query. Invalidate it on load, close, ratings, filter or pre
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x091574` | `EB0047B5` → `EB1ACCAC` | BL `0x74482C` · `snappy.c:hook_91574_clr_albums`<br>Test `EB1AD7CB` · BL `0x7474A8` |
-| `0x09DEB0` | `EB00CA55` → `EB1A9E4B` | BL `0x7457E4` · `snappy.c:hook_9deb0_albums_query`<br>Test `EB1AA903` · BL `0x7482C4` |
-| `0x09DF14` | `EB011997` → `EB1A9A0C` | BL `0x74474C` · `snappy.c:hook_alb_db_load`<br>Test `EB1AA4EA` · BL `0x7472C4` |
-| `0x0B50BC` | `EBFFB8E3` → `EB1A3DB3` | BL `0x744790` · `snappy.c:hook_alb_db_close_clr`<br>Test `EB1A48D2` · BL `0x74740C` |
-| `0x1670F0` | `EBFCF0D6` → `EB1775B7` | BL `0x7447D4` · `snappy.c:hook_alb_prefs_clr`<br>Test `EB1780D6` · BL `0x747450` |
+| `0x091574` | `EB0047B5` → `EB1AD7CB` | BL `0x7474A8` · `snappy.c:hook_91574_clr_albums` |
+| `0x09DEB0` | `EB00CA55` → `EB1AA903` | BL `0x7482C4` · `snappy.c:hook_9deb0_albums_query` |
+| `0x09DF14` | `EB011997` → `EB1AA4EA` | BL `0x7472C4` · `snappy.c:hook_alb_db_load` |
+| `0x0B50BC` | `EBFFB8E3` → `EB1A48D2` | BL `0x74740C` · `snappy.c:hook_alb_db_close_clr` |
+| `0x1670F0` | `EBFCF0D6` → `EB1780D6` | BL `0x747450` · `snappy.c:hook_alb_prefs_clr` |
 
 ### Settings / defaults
 
@@ -447,7 +458,7 @@ Keep the hot values in registers. Skip equal prefixes and use the original weigh
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x092454` | `E92D4030` → `EA1AC93E` | B `0x744954` · `snappy.c:hook_coll_cmp_092454`<br>Test `EA1AD45D` · B `0x7475D0` |
+| `0x092454` | `E92D4030` → `EA1AD45D` | B `0x7475D0` · `snappy.c:hook_coll_cmp_092454` |
 
 ### Settings / defaults
 
@@ -477,9 +488,9 @@ Intern the extra string. Use it for both the artist index and the filter. Fall b
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x09DED4` | `EB00CA4C` → `EB1AA296` | BL `0x746934` · `snappy_browse.h:hook_9ded4_artists_query`<br>Test `EB1AAE07` · BL `0x7496F8` |
-| `0x114354` | `EBFE2D6A` → `EB18C3F6` | BL `0x745334` · `snappy.c:hook_tr_get_eff_artist`<br>Test `EB18CEAF` · BL `0x747E18` |
-| `0x0D7EA0` | `EA0000D1` → `EA19B50F` | B `0x7452E4` · `snappy.c:hook_mhod22_parse`<br>Test `EA19BFC8` · B `0x747DC8` |
+| `0x09DED4` | `EB00CA4C` → `EB1AAE07` | BL `0x7496F8` · `snappy_browse.h:hook_9ded4_artists_query` |
+| `0x114354` | `EBFE2D6A` → `EB18CEAF` | BL `0x747E18` · `snappy.c:hook_tr_get_eff_artist` |
+| `0x0D7EA0` | `EA0000D1` → `EA19BFC8` | B `0x747DC8` · `snappy.c:hook_mhod22_parse` |
 
 ### Settings / defaults
 
@@ -544,23 +555,23 @@ Post the hold to the UI. Consume the release. Supply the menu and dispatch its c
 | `0x190C44` | `E350000A` → `E350000D` | `apply_patch.py:main` |
 | `0x191454` | `00005F91` → `00005F92` | `apply_patch.py:main` |
 | `0x191AAC` | `EA00034C` → `EA00032B` | `apply_patch.py:main` |
-| `0x1AC04C` | `EBFE960F` → `EB164D27` | BL `0x73F4F0` · `snappy.c:hook_hold_post_event`<br>Test `EB165763` · BL `0x741DE0` |
-| `0x0ADB08` | `EB03F9A2` → `EB1A46BB` | BL `0x73F5FC` · `snappy.c:hook_hw_key`<br>Test `EB1A50F7` · BL `0x741EEC` |
-| `0x104F30` | `EBFEC60E` → `EB18E8A9` | BL `0x73F1DC` · `snappy.c:hook_queue_track`<br>Test `EB18F2DF` · BL `0x741AB4` |
-| `0x092C28` | `EB02059E` → `EB1AC9FD` | BL `0x745424` · `snappy.c:hook_filter_track`<br>Test `EB1AD4B6` · BL `0x747F08` |
-| `0x093994` | `EB020243` → `EB1AC6A2` | BL `0x745424` · `snappy.c:hook_filter_track`<br>Test `EB1AD15B` · BL `0x747F08` |
-| `0x0CC8C4` | `EB011E77` → `EB19E2D6` | BL `0x745424` · `snappy.c:hook_filter_track`<br>Test `EB19ED8F` · BL `0x747F08` |
-| `0x0D0B20` | `EB010DE0` → `EB19D23F` | BL `0x745424` · `snappy.c:hook_filter_track`<br>Test `EB19DCF8` · BL `0x747F08` |
-| `0x0E4644` | `EB00BF17` → `EB198376` | BL `0x745424` · `snappy.c:hook_filter_track`<br>Test `EB198E2F` · BL `0x747F08` |
-| `0x21F254` | `E92D40F8` → `EA1482B9` | B `0x73FD40` · `snappy.c:hook_get_resource`<br>Test `EA148CF5` · B `0x742630` |
-| `0x22D608` | `EAFC3FC5` → `EA1469D6` | B `0x747D68` · `snappy.c:hook_dispatch_cmd`<br>Test `EA1475CD` · B `0x74AD44` |
-| `0x193470` | `E92D4070` → `EA16AFA9` | B `0x73F31C` · `snappy.c:hook_get_main_menu_vis`<br>Test `EA16B9DF` · B `0x741BF4` |
-| `0x19351C` | `E92D41F0` → `EA16B103` | B `0x73F930` · `snappy.c:hook_set_main_menu_vis`<br>Test `EA16BB3F` · B `0x742220` |
-| `0x670F84` | `001EEB54` → `0074758C` | ptr `0x74758C` · `snappy.c:hook_nowplaying_event`<br>Test `0074A398` · ptr `0x74A398` |
-| `0x2A9BC8` | `0013D4F8` → `0073F758` | ptr `0x73F758` · `snappy.c:hook_kph_ui_handler`<br>Test `00742048` · ptr `0x742048` |
-| `0x671544` | `001F17D8` → `0073F88C` | ptr `0x73F88C` · `snappy.c:hook_songlist_hold_select`<br>Test `0074217C` · ptr `0x74217C` |
-| `0x671CE4` | `001F89B0` → `0073F218` | ptr `0x73F218` · `snappy.c:hook_nop_hold_select`<br>Test `00741AF0` · ptr `0x741AF0` |
-| `0x670D68` | `001E2444` → `0073F218` | ptr `0x73F218` · `snappy.c:hook_nop_hold_select`<br>Test `00741AF0` · ptr `0x741AF0` |
+| `0x1AC04C` | `EBFE960F` → `EB165763` | BL `0x741DE0` · `snappy.c:hook_hold_post_event` |
+| `0x0ADB08` | `EB03F9A2` → `EB1A50F7` | BL `0x741EEC` · `snappy.c:hook_hw_key` |
+| `0x104F30` | `EBFEC60E` → `EB18F2DF` | BL `0x741AB4` · `snappy.c:hook_queue_track` |
+| `0x092C28` | `EB02059E` → `EB1AD4B6` | BL `0x747F08` · `snappy.c:hook_filter_track` |
+| `0x093994` | `EB020243` → `EB1AD15B` | BL `0x747F08` · `snappy.c:hook_filter_track` |
+| `0x0CC8C4` | `EB011E77` → `EB19ED8F` | BL `0x747F08` · `snappy.c:hook_filter_track` |
+| `0x0D0B20` | `EB010DE0` → `EB19DCF8` | BL `0x747F08` · `snappy.c:hook_filter_track` |
+| `0x0E4644` | `EB00BF17` → `EB198E2F` | BL `0x747F08` · `snappy.c:hook_filter_track` |
+| `0x21F254` | `E92D40F8` → `EA148CF5` | B `0x742630` · `snappy.c:hook_get_resource` |
+| `0x22D608` | `EAFC3FC5` → `EA1475CD` | B `0x74AD44` · `snappy.c:hook_dispatch_cmd` |
+| `0x193470` | `E92D4070` → `EA16B9DF` | B `0x741BF4` · `snappy.c:hook_get_main_menu_vis` |
+| `0x19351C` | `E92D41F0` → `EA16BB3F` | B `0x742220` · `snappy.c:hook_set_main_menu_vis` |
+| `0x670F84` | `001EEB54` → `0074A398` | ptr `0x74A398` · `snappy.c:hook_nowplaying_event` |
+| `0x2A9BC8` | `0013D4F8` → `00742048` | ptr `0x742048` · `snappy.c:hook_kph_ui_handler` |
+| `0x671544` | `001F17D8` → `0074217C` | ptr `0x74217C` · `snappy.c:hook_songlist_hold_select` |
+| `0x671CE4` | `001F89B0` → `00741AF0` | ptr `0x741AF0` · `snappy.c:hook_nop_hold_select` |
+| `0x670D68` | `001E2444` → `00741AF0` | ptr `0x741AF0` · `snappy.c:hook_nop_hold_select` |
 
 ### Settings / defaults
 
@@ -619,7 +630,7 @@ Enable the setting and replace the heading. The shared `hook_filter_track` calls
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
 | `0x191AA4` | `EA00034E` → `EA00032D` | `apply_patch.py:main` |
-| `0x673494` | `002070F0` → `00740B24` | ptr `0x740B24` · `snappy.c:hook_res_alias_set`<br>Test `00743684` · ptr `0x743684` |
+| `0x673494` | `002070F0` → `00743684` | ptr `0x743684` · `snappy.c:hook_res_alias_set` |
 
 ### Settings / defaults
 
@@ -785,9 +796,9 @@ Route moved rows through both callbacks. Reuse the resource hook at `0x21F254`. 
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x6A0334` | `00190A4C` → `0073FCA0` | ptr `0x73FCA0` · `snappy.c:hook_reset_menus`<br>Test `00742590` · ptr `0x742590` |
-| `0x66D068` | `0019F058` → `0073FB84` | ptr `0x73FB84` · `snappy.c:hook_group_row_visibility`<br>Test `00742474` · ptr `0x742474` |
-| `0x66FBF8` | `0019F058` → `0073FB84` | ptr `0x73FB84` · `snappy.c:hook_group_row_visibility`<br>Test `00742474` · ptr `0x742474` |
+| `0x6A0334` | `00190A4C` → `00742590` | ptr `0x742590` · `snappy.c:hook_reset_menus` |
+| `0x66D068` | `0019F058` → `00742474` | ptr `0x742474` · `snappy.c:hook_group_row_visibility` |
+| `0x66FBF8` | `0019F058` → `00742474` | ptr `0x742474` · `snappy.c:hook_group_row_visibility` |
 
 ### Settings / defaults
 
@@ -845,11 +856,11 @@ Reduce the panel to 61 pixels. Offset both time controls to keep the fill at y=1
 | `0x4E34E0` | `5E9F0000` → `5E970000` | `apply_patch.py:main` |
 | `0x4E35EC` | `FFFFFFF1` → `FFFFFE70` | `apply_patch.py:main` |
 | `0x1EB320` | `E3A01007` → `E3A01008` | `apply_patch.py:main` |
-| `0x141F2C` | `E895100E` → `EB17EFB4` | BL `0x73DE04` · `snappy.c:hook_np_window_paint`<br>Test `EB17F9CE` · BL `0x74066C` |
-| `0x1EB464` | `EB006A06` → `EB153E11` | BL `0x73ACB0` · `snappy.c:hook_np_art_blit`<br>Test `EB1547D1` · BL `0x73D3B0` |
-| `0x1EB58C` | `EBFD4037` → `EB153EB3` | BL `0x73B060` · `snappy.c:hook_np_art_placeholder`<br>Test `EB154873` · BL `0x73D760` |
-| `0x17E7A4` | `E92D4070` → `EA16FD9E` | B `0x73DE24` · `snappy.c:hook_np_view_paint`<br>Test `EA1707B8` · B `0x74068C` |
-| `0x17EF8C` | `0017EF98` → `00747740` | ptr `0x747740` · `snappy.c:hook_lcd_blit`<br>Test `0074A54C` · ptr `0x74A54C` |
+| `0x141F2C` | `E895100E` → `EB17F9CE` | BL `0x74066C` · `snappy.c:hook_np_window_paint` |
+| `0x1EB464` | `EB006A06` → `EB1547D1` | BL `0x73D3B0` · `snappy.c:hook_np_art_blit` |
+| `0x1EB58C` | `EBFD4037` → `EB154873` | BL `0x73D760` · `snappy.c:hook_np_art_placeholder` |
+| `0x17E7A4` | `E92D4070` → `EA1707B8` | B `0x74068C` · `snappy.c:hook_np_view_paint` |
+| `0x17EF8C` | `0017EF98` → `0074A54C` | ptr `0x74A54C` · `snappy.c:hook_lcd_blit` |
 
 ### Settings / defaults
 
@@ -857,7 +868,7 @@ On at build time.
 
 ### Measured effect
 
-The layout check places the frame at x=17–154 and y=41–178. The picture is inset one pixel. The comparison predates the bottom-edge fix.
+The layout check places the frame at x=17–154 and y=41–178, flush with the progress bar. The picture is inset one pixel, and the comparison shows the closed bottom edge.
 
 ### Risks and limits
 
@@ -879,7 +890,7 @@ Use duration-weighted album gain in album order. Keep per-track values for mixed
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x10F428` | `E92D4070` → `EA18C609` | B `0x740C54` · `snappy.c:hook_update_soundcheck`<br>Test `EA18D0E1` · B `0x7437B4` |
+| `0x10F428` | `E92D4070` → `EA18D0E1` | B `0x7437B4` · `snappy.c:hook_update_soundcheck` |
 
 ### Settings / defaults
 
@@ -921,22 +932,22 @@ Raise the clamp to 64. Pass chunk size and queue identity into configuration. Co
 | `0x1C6E24` | `E1A00220` → `E1A02004` | `apply_patch.py:main` |
 | `0x1C6E38` | `E5841028` → `E1A00000` | `apply_patch.py:main` |
 | `0x23FDFC` | `E5C400C8` → `E1A00000` | `apply_patch.py:main` |
-| `0x0ACB00` | `EB018513` → `EB1A5733` | BL `0x7427D4` · `snappy.c:hook_native_gapless_count`<br>Test `EB1A6211` · BL `0x74534C` |
-| `0x0AC228` | `EB0000A5` → `EB1A593B` | BL `0x74271C` · `snappy.c:hook_xfade_natural_next`<br>Test `EB1A6419` · BL `0x745294` |
-| `0x23F918` | `EBFE1E07` → `EB1408DC` | BL `0x741C90` · `snappy.c:hook_pcmq_init`<br>Test `EB1413BA` · BL `0x744808` |
-| `0x1C6E28` | `E1A01207` → `EB15EB9B` | BL `0x741C9C` · `snappy.c:hook_pcmq_set_slots`<br>Test `EB15F679` · BL `0x744814` |
-| `0x1D6030` | `EBFAB945` → `EB15AF97` | BL `0x741E94` · `snappy.c:hook_xfade_dma_reclaim`<br>Test `EB15BA75` · BL `0x744A0C` |
-| `0x24A280` | `EBFCB700` → `EB13E058` | BL `0x7423E8` · `snappy.c:hook_xfade_cross_codec`<br>Test `EB13EB36` · BL `0x744F60` |
-| `0x24A9FC` | `EB00028F` → `EB13DDBA` | BL `0x7420EC` · `snappy.c:hook_xfade_audio_eof`<br>Test `EB13E898` · BL `0x744C64` |
-| `0x24A774` | `EBFFD1E0` → `EB13DF3D` | BL `0x742470` · `snappy.c:hook_xfade_set_chunk`<br>Test `EB13EA1B` · BL `0x744FE8` |
-| `0x23FD1C` | `EBF9121E` → `EB140B33` | BL `0x7429F0` · `snappy.c:hook_xfade_acquire_slot`<br>Test `EB141611` · BL `0x745568` |
-| `0x23FD48` | `EB002B7E` → `EB140C82` | BL `0x742F58` · `snappy.c:hook_xfade_pcm`<br>Test `EB141760` · BL `0x745AD0` |
-| `0x23FDC0` | `EBFFFD9F` → `EB14106C` | BL `0x743F78` · `snappy.c:hook_xfade_submit_dma`<br>Test `EB141B4A` · BL `0x746AF0` |
-| `0x23FDF4` | `EB002703` → `EB1410D2` | BL `0x744144` · `snappy.c:hook_xfade_advance`<br>Test `EB141BB0` · BL `0x746CBC` |
-| `0x24B530` | `EAFFCE71` → `EA13DBCE` | B `0x742470` · `snappy.c:hook_xfade_set_chunk`<br>Test `EA13E6AC` · B `0x744FE8` |
-| `0x1E7748` | `E5D014F6` → `EA156934` | B `0x741C20` · `snappy.c:hook_np_position`<br>Test `EA157412` · B `0x744798` |
-| `0x1E9BD4` | `E5D014F6` → `EA156011` | B `0x741C20` · `snappy.c:hook_np_position`<br>Test `EA156AEF` · B `0x744798` |
-| `0x1E91F4` | `E590001C` → `EA156295` | B `0x741C50` · `snappy.c:hook_np_play_position`<br>Test `EA156D73` · B `0x7447C8` |
+| `0x0ACB00` | `EB018513` → `EB1A6211` | BL `0x74534C` · `snappy.c:hook_native_gapless_count` |
+| `0x0AC228` | `EB0000A5` → `EB1A6419` | BL `0x745294` · `snappy.c:hook_xfade_natural_next` |
+| `0x23F918` | `EBFE1E07` → `EB1413BA` | BL `0x744808` · `snappy.c:hook_pcmq_init` |
+| `0x1C6E28` | `E1A01207` → `EB15F679` | BL `0x744814` · `snappy.c:hook_pcmq_set_slots` |
+| `0x1D6030` | `EBFAB945` → `EB15BA75` | BL `0x744A0C` · `snappy.c:hook_xfade_dma_reclaim` |
+| `0x24A280` | `EBFCB700` → `EB13EB36` | BL `0x744F60` · `snappy.c:hook_xfade_cross_codec` |
+| `0x24A9FC` | `EB00028F` → `EB13E898` | BL `0x744C64` · `snappy.c:hook_xfade_audio_eof` |
+| `0x24A774` | `EBFFD1E0` → `EB13EA1B` | BL `0x744FE8` · `snappy.c:hook_xfade_set_chunk` |
+| `0x23FD1C` | `EBF9121E` → `EB141611` | BL `0x745568` · `snappy.c:hook_xfade_acquire_slot` |
+| `0x23FD48` | `EB002B7E` → `EB141760` | BL `0x745AD0` · `snappy.c:hook_xfade_pcm` |
+| `0x23FDC0` | `EBFFFD9F` → `EB141B4A` | BL `0x746AF0` · `snappy.c:hook_xfade_submit_dma` |
+| `0x23FDF4` | `EB002703` → `EB141BB0` | BL `0x746CBC` · `snappy.c:hook_xfade_advance` |
+| `0x24B530` | `EAFFCE71` → `EA13E6AC` | B `0x744FE8` · `snappy.c:hook_xfade_set_chunk` |
+| `0x1E7748` | `E5D014F6` → `EA157412` | B `0x744798` · `snappy.c:hook_np_position` |
+| `0x1E9BD4` | `E5D014F6` → `EA156AEF` | B `0x744798` · `snappy.c:hook_np_position` |
+| `0x1E91F4` | `E590001C` → `EA156D73` | B `0x7447C8` · `snappy.c:hook_np_play_position` |
 
 ### Settings / defaults
 
@@ -967,11 +978,11 @@ Forward reset and IRQ unchanged. Latch preferences in the event loop. Reboot on 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
 | `0x0F23B0` | `EBFEB86E` → `EAFC3C9E` | `apply_patch.py:main` |
-| `0x0002DC` | `EB000013` → `EB1D10DE` | BL `0x74465C` · `snappy.c:hook_boot_guard_early`<br>Test `EB1D1BBC` · BL `0x7471D4` |
-| `0x151B08` | `EBFFFF60` → `EB17DB62` | BL `0x748898` · `snappy.c:hook_ui_dispatch_ev`<br>Test `EB17E7AF` · BL `0x74B9CC` |
-| `0x289E94` | `EBFFB4A3` → `EB12E9F2` | BL `0x744664` · `snappy.c:hook_irq_dispatch`<br>Test `EB12F4D0` · BL `0x7471DC` |
-| `0x18424C` | `EBFE91B9` → `EB16E8CC` | BL `0x73E584` · `snappy.c:hook_scsi_exec`<br>Test `EB16F2E6` · BL `0x740DEC` |
-| `0x24D268` | `EAFF4F54` → `EA13C35A` | B `0x73DFD8` · `snappy.c:hook_usb_reset_flush`<br>Test `EA13CD74` · B `0x740840` |
+| `0x0002DC` | `EB000013` → `EB1D1BBC` | BL `0x7471D4` · `snappy.c:hook_boot_guard_early` |
+| `0x151B08` | `EBFFFF60` → `EB17E7AF` | BL `0x74B9CC` · `snappy.c:hook_ui_dispatch_ev` |
+| `0x289E94` | `EBFFB4A3` → `EB12F4D0` | BL `0x7471DC` · `snappy.c:hook_irq_dispatch` |
+| `0x18424C` | `EBFE91B9` → `EB16F2E6` | BL `0x740DEC` · `snappy.c:hook_scsi_exec` |
+| `0x24D268` | `EAFF4F54` → `EA13CD74` | B `0x740840` · `snappy.c:hook_usb_reset_flush` |
 
 ### Settings / defaults
 
@@ -1001,12 +1012,12 @@ Consume a mailbox in that task. Merge synthetic and physical masks. The boot gua
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x0C9548` | `E5964020` → `EB19D317` | BL `0x73E1AC` · `snappy.c:hook_input_buttons`<br>Test `EB19DD31` · BL `0x740A14` |
-| `0x2855BC` | `EBF884D8` → `EB12E304` | BL `0x73E1D4` · `snappy.c:hook_input_wait`<br>Test `EB12ED1E` · BL `0x740A3C` |
+| `0x0C9548` | `E5964020` → `EB19DD31` | BL `0x740A14` · `snappy.c:hook_input_buttons` |
+| `0x2855BC` | `EBF884D8` → `EB12ED1E` | BL `0x740A3C` · `snappy.c:hook_input_wait` |
 
 ### Settings / defaults
 
-Both profiles include input. See [USB controls](tools.md#video).
+Included in the release build. See [USB controls](tools.md#video).
 
 ### Measured effect
 
@@ -1032,20 +1043,20 @@ Record the requested focus, actual decision, screen push, event consumer and PCM
 
 | Site | Stock → patched word | Entry and source |
 |---|---|---|
-| `0x1ED6AC` | `EBFFE8B6` → `EB15697C` | BL `0x747CA4` · `snappy_incident_impl.h:hook_incident_readiness`<br>Test `EB157571` · BL `0x74AC78` |
-| `0x23FD00` | `EBFFD5AA` → `EB1411D0` | BL `0x744448` · `snappy.c:hook_transition_pcmq_wait`<br>Test `EB141CAE` · BL `0x746FC0` |
-| `0x15184C` | `EBFF3D8A` → `EB17A4F9` | BL `0x73AC38` · `snappy_transition_trace.h:hook_transition_consumer`<br>Test `EB17ABE8` · BL `0x73C7F4` |
-| `0x1EEBCC` | `EBFFF842` → `EB15419B` | BL `0x73F240` · `snappy.c:hook_transition_np_key`<br>Test `EB154BD1` · BL `0x741B18` |
-| `0x13CE54` | `E92D4070` → `EA182F4A` | B `0x748B84` · `snappy_incident_impl.h:hook_incident_nav`<br>Test `EA183BA0` · B `0x74BCDC` |
-| `0x13CEF8` | `E3500000` → `EA182B0C` | B `0x747B30` · `snappy_incident_impl.h:hook_incident_approval`<br>Test `EA183701` · B `0x74AB04` |
-| `0x114428` | `E5C4601C` → `EA18CDD9` | B `0x747B94` · `snappy_incident_impl.h:hook_incident_reject1`<br>Test `EA18D9CE` · B `0x74AB68` |
-| `0x1145B8` | `E5C4601C` → `EA18CD80` | B `0x747BC0` · `snappy_incident_impl.h:hook_incident_reject2`<br>Test `EA18D975` · B `0x74AB94` |
-| `0x1F8D64` | `E92D4010` → `EA153BC8` | B `0x747C8C` · `snappy_incident_impl.h:hook_incident_push`<br>Test `EA1547BD` · B `0x74AC60` |
-| `0x0BFDE8` | `E92D4070` → `EA19EAFA` | B `0x73A9D8` · `snappy_transition_trace.h:hook_transition_timer`<br>Test `EA19F1E9` · B `0x73C594` |
+| `0x1ED6AC` | `EBFFE8B6` → `EB157571` | BL `0x74AC78` · `snappy_incident_impl.h:hook_incident_readiness` |
+| `0x23FD00` | `EBFFD5AA` → `EB141CAE` | BL `0x746FC0` · `snappy.c:hook_transition_pcmq_wait` |
+| `0x15184C` | `EBFF3D8A` → `EB17ABE8` | BL `0x73C7F4` · `snappy_transition_trace.h:hook_transition_consumer` |
+| `0x1EEBCC` | `EBFFF842` → `EB154BD1` | BL `0x741B18` · `snappy.c:hook_transition_np_key` |
+| `0x13CE54` | `E92D4070` → `EA183BA0` | B `0x74BCDC` · `snappy_incident_impl.h:hook_incident_nav` |
+| `0x13CEF8` | `E3500000` → `EA183701` | B `0x74AB04` · `snappy_incident_impl.h:hook_incident_approval` |
+| `0x114428` | `E5C4601C` → `EA18D9CE` | B `0x74AB68` · `snappy_incident_impl.h:hook_incident_reject1` |
+| `0x1145B8` | `E5C4601C` → `EA18D975` | B `0x74AB94` · `snappy_incident_impl.h:hook_incident_reject2` |
+| `0x1F8D64` | `E92D4010` → `EA1547BD` | B `0x74AC60` · `snappy_incident_impl.h:hook_incident_push` |
+| `0x0BFDE8` | `E92D4070` → `EA19F1E9` | B `0x73C594` · `snappy_transition_trace.h:hook_transition_timer` |
 
 ### Settings / defaults
 
-Built into both profiles.
+Built into the release.
 
 ### Measured effect
 
@@ -1081,7 +1092,7 @@ Bind 54-pixel templates. Paint the cover and artist. Translate count, title and 
 
 ### Settings / defaults
 
-Test image only.
+On at build time.
 
 ### Measured effect
 
@@ -1116,7 +1127,7 @@ Mark the header, count matching prefixes and use the same mapping for labels and
 
 ### Settings / defaults
 
-Test image only. The [sync tool](sync.md) supplies the playlists.
+On at build time. The [sync tool](sync.md) supplies the playlists.
 
 ### Measured effect
 
@@ -1138,11 +1149,11 @@ SCSI at `0x18424C` has no paged screen reader.
 
 ### What Snappy changes
 
-Enable the Y selector in `snappy.c:hook_scsi_exec`. The boot guard table gives the test entry. This adds no separate branch site.
+Enable the Y selector in `snappy.c:hook_scsi_exec`. The boot guard table gives the hook entry. This adds no separate branch site.
 
 ### Settings / defaults
 
-Only albpl11 enables screen reads.
+On at build time.
 
 ### Measured effect
 

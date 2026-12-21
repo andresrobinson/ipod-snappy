@@ -33,13 +33,13 @@ NM      := $(CROSS_COMPILE)nm
 #   main_playlists  - Main Menu rows for sync-generated playlists (after Recently Added)
 #   group_settings  - Native Playback, Display and General groups with saved preferences
 #   live_fb         - Release/test USB tools and memory reads (Normal UI uses webcam; host F7 52 guard applies)
-#   screenshot     - Test-only paged RGB565 reads over live_fb + transition_trace autosense
+#   screenshot     - Paged RGB565 reads over live_fb + transition_trace autosense
 #   vrec            - Test-only internal SDRAM LCD video recorder (post-blit ring buffer, MP4/CSV dump)
 #   input_legacy_control - Diagnostic A/B only: K/W CDB byte 9 = 0xa5 uses old USB input; excluded from release
 #   harness         - Measurement-only A/B timing harness (scripted keys + USB SCSI F7 52 log dump)
 # Keep the bounded RAM recorder/read-only K/Y pages in the qualified release
 # so a soak failure can be captured without F7 52 or another diagnostic boot.
-RELEASE_PATCHES := art_nowait,art_fast_poll,art_cache,art_prio,holdselect,nowplaying_star,nootg,liked,shuffleliked,fast_blit,ui_60fps,fast_slide,boot_guard,loudness,menu_cleanup,hide_nonmusic,radio,crossfade,fast_queue,albums_cache,collation,fast_draw,fast_scroll,album_artist,live_fb,group_settings,transition_trace
+RELEASE_PATCHES := art_nowait,art_fast_poll,art_cache,art_prio,holdselect,nowplaying_star,nootg,liked,shuffleliked,fast_blit,ui_60fps,fast_slide,boot_guard,loudness,menu_cleanup,hide_nonmusic,radio,crossfade,fast_queue,albums_cache,collation,fast_draw,fast_scroll,album_artist,live_fb,group_settings,transition_trace,album_rows,main_playlists,screenshot
 TEST_PATCHES    := $(RELEASE_PATCHES)
 PATCHES         ?= $(RELEASE_PATCHES)
 

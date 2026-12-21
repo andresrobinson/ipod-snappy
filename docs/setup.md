@@ -132,7 +132,7 @@ The [release checklist](testing.md) gives the pass conditions for each gate.
 `make test` runs without a player.
 It uses synthetic libraries to check ratings, playlists and metadata.
 Other tests exercise menu navigation, audio mixing and firmware packing.
-The build check covers five outputs across the three models.
+The build check covers four outputs across the three models.
 It includes the Video album test image and the Mini tools-only image.
 
 ### Before and after every device test

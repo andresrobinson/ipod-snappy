@@ -3,7 +3,7 @@
 ## Builds and patches
 
 - **`PATCHES`** is the comma-separated list of features selected at build time for Video and Mini. For example, the Mini tools-only build uses `PATCHES=live_fb` for USB controls and keeps stock playback.
-- **Release and test images** are builds with different feature sets. A release is the version listed in the [model table](../README.md#models). A test image adds experimental features, such as screenshots on Video albpl11. Both can have published hashes. Neither label guarantees safety.
+- **Release and test images** are builds with different feature sets. A release is the version listed in the [model table](../README.md#models). A test image adds experimental features, such as the experimental Mini XF2 build. Both can have published hashes. Neither label guarantees safety.
 - A **hook** redirects stock code to a patch. A **trampoline** is a short piece of code that can bridge a long jump or replay an instruction the hook replaced. See [how a hook returns](how-it-works.md#how-a-hook-returns).
 
 ## USB and recovery

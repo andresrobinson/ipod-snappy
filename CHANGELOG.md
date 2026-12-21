@@ -10,6 +10,12 @@
 - Add the [bench photo and development process](docs/setup.md). Document independent review, device audits and measured release checks.
 - Allow the reviewed bench JPEG by path and digest in the privacy checker’s size rule.
 
+## Video 0.8.12
+
+- Promote the albpl11 build to the 0.8.12 release and retire the separate albpl11 variant.
+- Close the Now Playing artwork frame bottom edge at row 178 and align the frame flush with the progress bar at x=17.
+- Include album cover rows, Main Menu playlist shortcuts and framebuffer screenshots in the release image.
+
 ## Video 0.8.12 TEST albpl11
 
 - Add album rows, Main Menu playlist shortcuts and screenshot reads to the separate test image.

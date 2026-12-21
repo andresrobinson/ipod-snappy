@@ -17,7 +17,7 @@ python3 -m tools.video.read_transition_trace --output local/trace
 ```
 
 - **State** reads 25 halfwords at page `0x8200`. Use `--full` for pane evidence at `0x8000`. The UI publishes data on callbacks. Check stable, focus, selected row, popup flags, slide and dispatch depth. A stale or unstable view cannot authorize Select.
-- **Screenshot** requires albpl11. Omit the crop for a 320 × 240 image. The crop excludes the final x and y. Each page latches up to 4,096 RGB565 pixels. A full read can take about 85 seconds and moving content can tear. The state and screenshot readers use zero-data `F7 42 K` requests with selector Y. The kernel's autosense bytes carry the result. The Video client refuses `F7 52`.
+- **Screenshot** is included in Video 0.8.12. Omit the crop for a 320 × 240 image. The crop excludes the final x and y. Each page latches up to 4,096 RGB565 pixels. A full read can take about 85 seconds and moving content can tear. The state and screenshot readers use zero-data `F7 42 K` requests with selector Y. The kernel's autosense bytes carry the result. The Video client refuses `F7 52`.
 - **Keys** can send one short press with `python3 -m tools.video.key menu --menu-id 0x5e1e --row 0` when Main row zero is lit and stable. Substitute `select` only after checking the action. The other tools use `IPod.key` and `IPod.scroll` in [ipod_ctl.py](../tools/video/ipod_ctl.py). The K command sends down and up edges. W sends signed wheel ticks. [common.py](../tools/video/common.py) checks the selection before moving and rejects short Select on Now Playing. Prefer the guarded workflows below.
 - **Trace** saves the bounded transition ring and a decoded report to a fresh directory. Reprocess a saved trace with `--offline local/trace/trace.bin --output local/review`. Position reads use X and check rollover. A clock sample alone cannot establish continuous sound.
 
@@ -29,7 +29,7 @@ python3 -m tools.video.burst_stress_v2 --seed 27 --layout release --albums "$ALB
 python3 -m tools.video.visual_sweep --albums "$ALBUM_ROWS" --out local/screens
 ```
 
-The cover walk and sweep require albpl11. Use `--layout albpl` for its stress run. Cover capture assumes zero-based Main row 10 unless `--albums-row` overrides it. The sweep starts stopped with no queue. It expects Music, Shuffle Liked, Recently Added, six generated shortcuts, Shuffle Songs, Albums and Settings in that order. It visits the fourth artist and expects multiple albums there. Check the layout before starting. It changes playback. The stress tool also exercises media keys and uses a seeded schedule. `VIDEO_CAMERA` optionally identifies a local camera frame to copy on failure. Review [the gates](testing.md) before starting.
+The cover walk and sweep use Video 0.8.12. Use `--layout albpl` for its stress run. Cover capture assumes zero-based Main row 10 unless `--albums-row` overrides it. The sweep starts stopped with no queue. It expects Music, Shuffle Liked, Recently Added, six generated shortcuts, Shuffle Songs, Albums and Settings in that order. It visits the fourth artist and expects multiple albums there. Check the layout before starting. It changes playback. The stress tool also exercises media keys and uses a seeded schedule. `VIDEO_CAMERA` optionally identifies a local camera frame to copy on failure. Review [the gates](testing.md) before starting.
 
 ## Classic
 
