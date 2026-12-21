@@ -66,8 +66,8 @@ static void __attribute__((target("thumb"),noinline)) xf2_decode_tag(uint32_t ta
  * run instead of being starved by IRAM_YIELD PROC_SLEEP. Keep ARM because
  * 0x9155c returns via pop {pc} without Thumb interworking. On COP (0xaa),
  * fall back to IRAM_YIELD so COP never touches CPU's OSOS kernel stack. */
-static void __attribute__((target("arm"),noinline)) xf2_os_sleep_1tick(void) {
-    if (*(volatile uint8_t *)0x60000000u == 0x55u) {
+static void __attribute__((target("arm"),noinline)) xf2_os_sleep_1tick(int idle_only) {
+    if (!idle_only && *(volatile uint8_t *)0x60000000u == 0x55u) {
         ((void (*)(uint32_t, uint32_t))0x9155cu)(0u, 1u);
     } else {
         IRAM_YIELD();
@@ -75,8 +75,16 @@ static void __attribute__((target("arm"),noinline)) xf2_os_sleep_1tick(void) {
 }
 static void __attribute__((target("thumb"),noinline)) xf2_wait_sleep(uint32_t loop_id) {
     XF2_PD.spin_loop_id = loop_id;
-    xf2_os_sleep_1tick();
+    xf2_os_sleep_1tick(0);
     XF2_PD.spin_loop_id = XF2_LOOP_NONE;
+}
+/* A frame costs ~19 ms of the 23.2 ms it plays for. Rounding every in-flight
+ * wait up to a 10 ms tick can spend that margin, so keep the COP/IRQ wake and
+ * give up a whole tick only while the USB or UI task is overdue. */
+static int __attribute__((target("thumb"),noinline)) xf2_low_prio_overdue(void) {
+    uint32_t now=PP5020_USEC_TIMER;
+    return (g_xf2_usb_busy && now-g_xf2_usb_at>=20000u) ||
+        (g_xf2_ui_at && now-g_xf2_ui_at>=80000u);
 }
 /* A starvation fence belongs to this engine only. Stock 123c0c sets
  * engine+30 from the output queue before the 11aef8 stop query. Let
@@ -127,13 +135,17 @@ static xf_audio g_xf2 __attribute__((used,aligned(32)));
 __asm__(".equ g_xf2_uc, g_xf2 + 0x10000000");
 extern xf_audio g_xf2_uc;
 #define XF2_A (g_xf2_uc)
+static uint32_t __attribute__((target("thumb"),noinline)) xf2_stage_now(void) {
+    uint32_t stage=XF2_PLAY ^ XF2_PLAY_TAG;
+    return stage<=7u ? stage : (XF2_PLAY & 0xffu);
+}
 static void __attribute__((target("thumb"),noinline)) xf2_check_account(uint32_t site) {
     if(!xf2_fs_hooks_armed() || !g_xf2_active || XF2_A.cancelled ||
        *xf2_fault_slot() == (XF2_FAULT_TAG | XF_SEEK)) {
         g_xf2_acct_fail_pending = 0;
         return;
     }
-    uint32_t stage = (XF2_PLAY ^ XF2_PLAY_TAG) <= 7u ? (XF2_PLAY ^ XF2_PLAY_TAG) : (XF2_PLAY & 0xffu);
+    uint32_t stage = xf2_stage_now();
     /* supervise_irq skips stages 3 and 4 until the first post-seek DMA commit,
      * without clearing any pending debounce armed by another check site. */
     if(site == 1u && (stage == 3u || stage == 4u)) return;
@@ -167,7 +179,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_check_account(uint32_t
     xf2_trip(XF_ACCOUNT);
 }
 static void __attribute__((target("thumb"),noinline)) xf2_write_generic_detail(unsigned cause, unsigned path) {
-    uint32_t stage = (XF2_PLAY ^ XF2_PLAY_TAG) <= 7u ? (XF2_PLAY ^ XF2_PLAY_TAG) : (XF2_PLAY & 0xffu);
+    uint32_t stage = xf2_stage_now();
     const xf_audio_source *a = &XF2_A.sources[XF2_A.reader & 1u];
     uint32_t flags = ((a->eligible != 0u) & 1u) | (((a->decided != 0u) & 1u) << 1) |
         (((a->fading != 0u) & 1u) << 2) | (((a->eof != 0u) & 1u) << 3) |
@@ -181,11 +193,14 @@ static void __attribute__((target("thumb"),noinline)) xf2_write_generic_detail(u
         xf_audio_used(&XF2_A),
         a->published,
         a->consumed,
-        (cause == XF_USB) ? g_xf2_usb_progress_at : a->end,
+        a->end,
         (XF2_A.writer & 0xffffu) | ((XF2_A.reader & 0xffffu) << 16),
         XF2_T.dma_commits,
         g_xf2_decode_at
     };
+    if(cause==XF_USB) {
+        d[4]=g_xf2_usb_send_at;d[5]=g_xf2_ui_at;d[6]=g_xf2_usb_at;
+    }
     xf2_write_detail(d);
 }
 static void __attribute__((target("thumb"),noinline)) xf2_seek_crumb(int set) {
@@ -246,7 +261,7 @@ static void xf2_audio_watch(uint32_t now) {
     }
     if(ur_trip || now-(g_audio_since & ~1u)>1500000u) {
         /* An IRQ cannot quiesce a pinned writer or replay the decoder. */
-        uint32_t stage = (XF2_PLAY ^ XF2_PLAY_TAG) <= 7u ? (XF2_PLAY ^ XF2_PLAY_TAG) : (XF2_PLAY & 0xffu);
+        uint32_t stage = xf2_stage_now();
         uint32_t dstart = *(volatile uint32_t *)(e + 0x1940u);
         uint32_t dpaused = *(volatile uint32_t *)(e + 0x28u);
         uint32_t d[XF2_DETAIL_WORDS] = {
@@ -483,7 +498,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_mark_buffer(uint8_t *p
 static void __attribute__((target("thumb"),noinline)) xf2_clear_gained_marks(void) {
     uint32_t irq=xf2_irq();g_xf2_gained=(xf_audio_marks){0};xf2_restore(irq);
 }
-static int xf2_buffer_gained(uint8_t *pcm) {
+static int __attribute__((target("thumb"),noinline)) xf2_buffer_gained(uint8_t *pcm) {
     return xf_audio_take_mark(&g_xf2_gained,(uintptr_t)pcm);
 }
 extern volatile uint8_t g_xfade_next_ok;
@@ -558,7 +573,7 @@ __attribute__((naked)) void hook_xf2_sc_alt(void) {
     __asm__ volatile("push {r0-r3,ip,lr}\nmov r0,r1\nbl xf2_sc_adjust\nstr r0,[sp,#4]\npop {r0-r3,ip,lr}\n"
                      "ldr r3,=0x10412a20\nldr pc,=0x14154c\n.ltorg\n");
 }
-int xf2_alt_effective(unsigned volume,int stock) {
+int __attribute__((target("thumb"),noinline)) xf2_alt_effective(unsigned volume,int stock) {
     return xf2_on()?(g_xf2_sc && volume?12:0):stock;
 }
 /* Alternate mapping load at 146498: preserve logical wheel value in r6 and
@@ -1013,16 +1028,15 @@ static int __attribute__((target("thumb"),noinline)) xf2_native_ok(uint8_t *engi
 }
 static void __attribute__((target("thumb"),noinline)) xf2_decode_yield(uint32_t reason) {
     uint32_t t0=PP5020_USEC_TIMER;
-    uint32_t loop_id=(reason==XF2_WAIT_COP_FLIGHT)?XF2_LOOP_DECODE_FLIGHT:
-        ((reason==XF2_WAIT_SOURCE)?XF2_LOOP_SOURCE_WAIT:
-         ((reason==XF2_WAIT_TAIL)?XF2_LOOP_DECODE_TAIL:
-          ((reason==XF2_WAIT_USB_PACE)?XF2_LOOP_USB_PACE:XF2_LOOP_DECODE_IDLE)));
+    uint32_t loop_id=XF2_LOOP_DECODE_IDLE,tag=XF2_DTAG_IDLE_YIELD;
+    if(reason==XF2_WAIT_COP_FLIGHT){loop_id=XF2_LOOP_DECODE_FLIGHT;tag=XF2_DTAG_COP_YIELD;}
+    else if(reason==XF2_WAIT_SOURCE){loop_id=XF2_LOOP_SOURCE_WAIT;tag=XF2_DTAG_SOURCE_WAIT;}
+    else if(reason==XF2_WAIT_TAIL){loop_id=XF2_LOOP_DECODE_TAIL;tag=XF2_DTAG_EOF_TAIL;}
     XF2_PD.decode_wait_reason=reason;
-    XF2_PD.decode_exit_tag=(reason==XF2_WAIT_COP_FLIGHT)?XF2_DTAG_COP_YIELD:
-        ((reason==XF2_WAIT_SOURCE)?XF2_DTAG_SOURCE_WAIT:
-         ((reason==XF2_WAIT_TAIL)?XF2_DTAG_EOF_TAIL:XF2_DTAG_IDLE_YIELD));
+    XF2_PD.decode_exit_tag=tag;
     XF2_PD.decode_yields++;
-    xf2_wait_sleep(loop_id);
+    if(reason==XF2_WAIT_COP_FLIGHT && !xf2_low_prio_overdue())xf2_os_sleep_1tick(1);
+    else xf2_wait_sleep(loop_id);
     uint32_t dt=PP5020_USEC_TIMER-t0;
     XF2_PD.decode_wait_us+=dt;
     if(reason==XF2_WAIT_COP_FLIGHT)XF2_PD.wait_cop_flight_us+=dt;
@@ -1101,15 +1115,6 @@ start_source:
         int eof=codec_is_eof(codec)!=0;
         if(!flight && (engine[0x2994u]==1u || engine[0x2994u]==2u ||
                        *(volatile uint32_t *)(engine+0x1310u)==0u))goto poll_commands;
-        /* Prevent continuous post-seek decode from monopolising CPU (prio 6-7)
-         * and starving lower-priority USB MSC / UI (prio 51). */
-        if(!flight && ((g_xf2_usb_busy && (iter_t0-g_xf2_usb_at)>=20000u) ||
-                       (g_xf2_ui_at && (iter_t0-g_xf2_ui_at)>=80000u)) &&
-           (xf_audio_used(&XF2_A)>=4u*XF_AUDIO_BLOCK || xf2_pool_ready(q)>=3u)) {
-            XF2_PD.decode_work_us+=PP5020_USEC_TIMER-iter_t0;
-            xf2_decode_yield(XF2_WAIT_USB_PACE);
-            continue;
-        }
         if(!flight && !eof && wr-rd<7u && (decoded>=end || xf_audio_room(&XF2_A)>0u)) {
             uint8_t *out=scratch_slot(wr&7u);
             xf2_decode_tag(XF2_DTAG_CODEC_DECODE);

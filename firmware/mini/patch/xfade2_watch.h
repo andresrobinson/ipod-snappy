@@ -28,7 +28,7 @@ enum xf2_decline {
 };
 static volatile uint8_t g_xf2_track_owner, g_xf2_decline_reason;
 static volatile uint32_t g_xf2_ui_at, g_xf2_worker_at, g_xf2_decode_at;
-static volatile uint32_t g_xf2_usb_at, g_xf2_usb_progress_at;
+static volatile uint32_t g_xf2_usb_at, g_xf2_usb_progress_at, g_xf2_usb_send_at;
 /* Disjoint 32-byte cache lines for busy/sleeping/polling/pool_wait so PP5020's
  * non-coherent dual-core caches (where 0x10000000 SDRAM is still cached) never
  * let worker dirty-line writebacks (busy/sleeping) clobber producer-cleared

@@ -2422,6 +2422,7 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             uint32_t len = 0;
             const void *buf = xf2_diag_snapshot(&len);
             STOCK_CACHE_FLUSH();
+            g_xf2_usb_send_at = PP5020_USEC_TIMER;
             void *bot = *(void **)((uint8_t *)cmd_obj + 0x08u);
             uint32_t sent = STOCK_USB_BOT_SEND(bot, buf, len);
             *(uint32_t *)((uint8_t *)cmd_obj + 0x04u) += sent;
@@ -5490,7 +5491,7 @@ int xf2_host_disk_mode(void) {
 #endif
 }
 
-int xf2_host_playback_active(void) {
+int __attribute__((target("thumb"))) xf2_host_playback_active(void) {
     if (g_last_engine == (uint8_t *)0) {
         return 0;
     }
@@ -5498,7 +5499,7 @@ int xf2_host_playback_active(void) {
     return st != 1u && st != 2u;
 }
 
-int xf2_host_xf2_busy(void) {
+int __attribute__((target("thumb"))) xf2_host_xf2_busy(void) {
     return g_xf2_producing || g_xf2_busy != 0u;
 }
 

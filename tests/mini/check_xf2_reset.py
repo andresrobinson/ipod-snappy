@@ -6858,7 +6858,7 @@ def repo057_usb_priority_and_wait_loop_check():
             uc.reg_write(UC_ARM_REG_R0, 1 if st['pool_ready'] == 0 else 0)
         elif addr == 0x1207d4:
             put(eng + 0x1954, 0)
-        elif addr == 0x14658c:  # STOCK_CHECK_PENDING
+        elif addr == 0x123dc8:  # STOCK_CHECK_PENDING
             uc.reg_write(UC_ARM_REG_R0, 0)
         elif addr == 0x4001b5b4:  # IRAM_POLL_MSG
             if st['seek_pending']:
@@ -6869,7 +6869,7 @@ def repo057_usb_priority_and_wait_loop_check():
                 put(codec + 0x2cd4, (st['seek_target_ms'] * 44100 // 1000) // 1024)
             uc.reg_write(UC_ARM_REG_R0, 0)
         elif addr == fn_decode:
-            st['flight_ready_at'] = st['now'] + 10_000  # 10 ms AAC decode on CPU prio 7
+            st['flight_ready_at'] = st['now'] + 14_000
             uc.reg_write(UC_ARM_REG_R0, 1)
         elif addr == fn_ready:
             if st['now'] >= st['flight_ready_at']:
@@ -6892,7 +6892,8 @@ def repo057_usb_priority_and_wait_loop_check():
             else:
                 st['prod_yield_iram'] = True
                 st['prod_yield_sleep'] = False
-                advance_time(10_000)
+                # The decoder's completion wakes PROC_SLEEP before the tick.
+                advance_time(max(100, min(10_000, st['flight_ready_at'] - st['now'])))
                 uc.emu_stop()
         elif addr == 0x9155c:
             # REAL OSOS OS_TaskSleep(0, ticks): blocks caller in OSOS for ticks * 10 ms,
@@ -6911,7 +6912,7 @@ def repo057_usb_priority_and_wait_loop_check():
             uc.emu_stop()
 
     hook_addrs = (0x944, 0xf74, 0x111f48, ev_sig, 0x4001da50, 0x4001b4f0, 0x20c88, 0x20c10,
-                  0x4001b400, 0x4001b408, 0x14e8b8, 0x109f8c, 0x1207d4, 0x14658c, 0x4001b5b4,
+                  0x4001b400, 0x4001b408, 0x14e8b8, 0x109f8c, 0x1207d4, 0x123dc8, 0x4001b5b4,
                   fn_decode, fn_ready, fn_eof, 0x4001b410, 0x9155c)
     hooks = [cpu.hook_add(UC_HOOK_CODE, hook_fn, begin=a, end=a) for a in hook_addrs]
 
@@ -6944,16 +6945,21 @@ def repo057_usb_priority_and_wait_loop_check():
         cpu.emu_start(sym['xf2_worker_acquire'] | 1, stop, count=50000)
         if st['rebt']:
             return True
-        if cpu.reg_read(UC_ARM_REG_PC) != stop:
-            # Stopped inside xf2_worker_acquire on 0x9155c (OS_TaskSleep) or 0x4001b410 (IRAM_YIELD)
-            # Complete the sleep/yield: if OS_TaskSleep (worker_yield_sleep), lower-prio tasks run!
+        while cpu.reg_read(UC_ARM_REG_PC) != stop:
+            # Asleep inside xf2_worker_acquire. Lower-priority tasks run only
+            # for OS_TaskSleep; then resume this same call, never abandon it.
+            resume = cpu.reg_read(UC_ARM_REG_LR)
             if st['worker_yield_sleep']:
                 run_low_prio_tasks()
                 advance_time(10_000)
+            if st['rebt']:
                 return True
-            else:
-                # IRAM_YIELD on TPCMQUEUE prio 6: CPU halted & resumed TPCMQUEUE, USB/UI STARVED!
-                return False
+            st['cur_task_prio'] = PRIO_TPCMQUEUE
+            st['worker_yield_sleep'] = False
+            st['pool_force_full'] = False
+            cpu.emu_start(resume, stop, count=50000)
+            if st['rebt']:
+                return True
         ok = cpu.reg_read(UC_ARM_REG_R0)
         if not ok:
             st['worker_sleeping'] = True
@@ -7049,6 +7055,12 @@ def repo057_usb_priority_and_wait_loop_check():
             f'REPO-057 FAIL (Phase 1 run5v): USB MSC (prio 51) starved for {st["max_usb_gap"]["run5v"]/1000:.1f} ms '
             f'(> 100 ms; os_sleep={st["seen_os_sleep"]}, iram_yield={st["seen_iram_yield"]})')
 
+        # A 14 ms decode plus loop overhead must not be rounded up to whole
+        # scheduler ticks: 43.07 frames/s is real time at 44.1 kHz.
+        run5v_fps = st['track_frames'] * 1e6 / (st['now'] - t0)
+        print(f'REPO-057 run5v decode rate {run5v_fps:.1f} frames/s, underruns {st["underruns"]}')
+        assert run5v_fps >= 50.0, f'decode headroom lost: {run5v_fps:.1f} frames/s'
+
         # ---- Phase 2: Full 32-slot DMA pool (pool_wait = 1) for 1.0 s ----
         st['phase'] = 'full_pool'
         st['pool_ready'] = 32
@@ -7074,7 +7086,7 @@ def repo057_usb_priority_and_wait_loop_check():
         # with all 32 DMA slots full so TPCMQUEUE (prio 6) hits xf2_worker_acquire's EOF wait loop.
         st['phase'] = 'eof_drain'
         st['eof_flag'] = 1
-        for _ in range(80):
+        for _ in range(2000):
             if prod_ctx[UC_ARM_REG_PC] == stop or st['rebt']:
                 break
             step_producer()
@@ -7086,6 +7098,7 @@ def repo057_usb_priority_and_wait_loop_check():
                 advance_time(10_000)
             elif not st['prod_yield_iram']:
                 advance_time(1_000)
+        assert prod_ctx[UC_ARM_REG_PC] == stop, 'decode never reached EOF'
         cpu.mem_write(sym['g_xf2_producing'], b'\x00')
         cpu.mem_write(eng + 0x2994, b'\x02')  # inter-track Track B open
         st['pool_force_full'] = True
@@ -7093,12 +7106,12 @@ def repo057_usb_priority_and_wait_loop_check():
         phase3_end = st['now'] + 500_000
         while st['now'] < phase3_end and not st['rebt']:
             st['pool_force_full'] = (st['pool_ready'] >= 32)
+            before = st['now']
             blocked = run_worker_once()
-            if not blocked:
-                # Worker spun on IRAM_YIELD without yielding OSOS -> USB starved!
-                pass
-            if st['now'] >= phase3_end:
-                break
+            if blocked and st['now'] == before:
+                # Asleep on its mailbox: lower-priority tasks run, time passes.
+                run_low_prio_tasks()
+                advance_time(10_000)
         st['pool_force_full'] = False
         sync_pool()
         assert not st['rebt'], f'REPO-057 FAIL (Phase 3 eof_drain): REBT {st["rebt"]:#x}'
@@ -7142,6 +7155,8 @@ def repo057_usb_priority_and_wait_loop_check():
         assert st['max_usb_gap']['fade'] <= MAX_USB_GAP_US, (
             f'REPO-057 FAIL (Phase 4 fade): USB starved {st["max_usb_gap"]["fade"]/1000:.1f} ms')
 
+        assert st['underruns'] == 0, f'{st["underruns"]} underruns across the track change'
+
         # ---- Phase 5: XF2D v8 (usb_progress_at, spin_loop_id) & XF_USB REBT crumb ----
         out_len_ptr = 0x550980
         pd_uc = sym['g_xf2_prod_diag'] | 0x10000000
@@ -7160,7 +7175,9 @@ def repo057_usb_priority_and_wait_loop_check():
             f'bad spin_loop_id in XF2D: {snap["spin_loop_id"]}/{snap["spin_loop_name"]}')
 
         # Trigger XF_USB (4) REBT with spin_loop_id=1 and verify 10-word detail crumb
-        expected_usb_prog = snap['usb_progress_at']
+        put(sym['g_xf2_ui_at'], st['now'] + 1_000_000)
+        send_at = read(sym['g_xf2_usb_send_at'])
+        assert send_at, 'XF2D never stamped its send'
         put(sym['g_xf2_usb_busy'], 1)
         put(sym['g_xf2_usb_at'], st['now'])
         put(0x60005010, st['now'] + 3_100_000)
@@ -7176,8 +7193,8 @@ def repo057_usb_priority_and_wait_loop_check():
         assert det is not None and det['cause'] == 4, f'bad XF_USB detail: {det}'
         assert det['spin_loop_id'] == 1 and det['spin_loop_name'] == 'worker_acquire', (
             f'bad XF_USB crumb spin_loop: {det}')
-        assert det['usb_progress_at'] == expected_usb_prog, (
-            f'bad XF_USB crumb usb_progress_at: {det["usb_progress_at"]} != {expected_usb_prog}')
+        assert det['usb_at'] == st['now'] and det['ui_age_us'] == 2_100_000, det
+        assert det['usb_send_at'] == send_at and det['usb_phase'] == 'before_diag_send', det
     finally:
         for h in hooks:
             cpu.hook_del(h)

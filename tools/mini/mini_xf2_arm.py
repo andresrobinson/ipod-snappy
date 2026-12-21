@@ -156,7 +156,15 @@ def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
         "decode_at": words[9],
     }
     if cause == 0x04:
-        out_det["usb_progress_at"] = words[6]
+        # The command was sent but never completed only if send_at >= usb_at.
+        for name in ("published", "consumed", "end"):
+            del out_det[name]
+        out_det["usb_send_at"] = words[4]
+        out_det["ui_at"] = words[5]
+        out_det["usb_at"] = words[6]
+        started = (words[4] - words[6]) & 0xFFFFFFFF < 0x80000000
+        out_det["usb_phase"] = "diag_send" if started else "before_diag_send"
+        out_det["ui_age_us"] = (words[2] - words[5]) & 0xFFFFFFFF
     return out_det
 
 

@@ -313,6 +313,7 @@ def main() -> int:
     if args.watch > 0:
         out_fp = open(args.out, "w", encoding="utf-8") if args.out else sys.stdout
         prev_seq = 0
+        prev_now = None
         try:
             for i in range(args.watch):
                 t0 = time.monotonic()
@@ -322,6 +323,13 @@ def main() -> int:
                     sys.stderr.write(f"sample {i}: read error ({exc}); retrying\n")
                     sys.stderr.flush()
                 else:
+                    # The device clock restarts only on reboot (or its 71 min
+                    # wrap). Never keep polling the next boot's session.
+                    now_us = snap.get("now_us", 0)
+                    if prev_now is not None and now_us < prev_now:
+                        sys.stderr.write(f"sample {i}: device rebooted; watch ends\n")
+                        break
+                    prev_now = now_us
                     seq = snap.get("seq", 0)
                     stale = seq == 0 or seq <= prev_seq
                     snap["stale"] = stale
