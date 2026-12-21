@@ -248,12 +248,12 @@ def playback(legacy, controls=False):
         cpu.emu_start(cpu.reg_read(UC_ARM_REG_LR), stop, count=1000)
         assert cpu.reg_read(UC_ARM_REG_PC) == stop
         assert read(seek) and not read(sym['g_audio_since'])
-        tick(80)
+        tick(10)
         put(engine + 0x1940, 0)  # cancel clears START before reprime
         put(sym['g_xf2_polling'], 0)
-        tick(80)
+        tick(10)
         put(engine + 0x1940, 1)
-        tick(30)
+        tick(10)
     put(dev + 24, 456)  # track changes without a position change
     tick(30)
     call(0x10cc4c, 0x10cc50, engine)
@@ -490,6 +490,103 @@ def abort_and_fault_hygiene():
     print('PASS boot mailbox clear, CLRF, and armed CPU/COP abort capture (0x19)')
 
 
+def freeze_watch_and_disarm():
+    """Model the 3b74090b stage-7 freeze: stage-independent 0x17 watch and immediate DSAR."""
+    put(0x70000000, 0x32 << 16)
+    engine, codec = 0x510000, 0x520000
+    cop = sym['g_xf2_cop'] | 0x10000000
+    dev = sym['g_dev_ctl']
+    start = 0xfffe0000
+
+    def setup_frozen(dma_started=1, dma_paused=0, polling=0, clear_audio_eng=False):
+        reload_os(0)
+        for addr in (0x112544, 0x114d3c, 0x11a280, 0xe44fc, 0xe5734, 0xf5078,
+                     0xf4668, 0x9a908, 0x7727c, 0x14ddc0):
+            put(addr, 0xe12fff1e)
+        cpu.ctl_flush_tb()
+        put(timer, start - 50000)
+        put(0x60004000, 1)
+        put(0x60004020, 1)
+        put(0x60005000, 0x80000000)
+        call(0x1582e8, 0x1582ec)
+        call(sym['xf2_watch_start'] | 1, stop)
+        assert read(watch) == 1
+        cpu.mem_write(host, b'\x02')
+        cpu.mem_write(engine, bytes(0x3000))
+        put(engine + 0x2e40, 44100)
+        put(engine + 0x2e08, 2955)  # 67 ms @ 44.1 kHz
+        put(engine + 0x1940, dma_started)
+        put(engine + 0x28, dma_paused)
+        put(dev + 40, engine)
+        put(dev + 24, 0x233a72d0)
+        put(sym['g_audio_engine'], 0 if clear_audio_eng else engine)
+        put(sym['g_audio_since'], 0)
+        put(sym['g_xf2_polling'], polling)
+        put(sym['g_xf2_opening'], 0)
+        put(0x1038efe4, 0x58465007)  # stage 7
+
+    def tick_n(n, trip=False):
+        for i in range(n):
+            put(timer, start + i * 50000)
+            put(sym['g_xf2_ui_at'], start + i * 50000)
+            call(0x1582e8, 0xf74 if (trip and i == n - 1) else 0x1582ec)
+
+    # 1. Watchdog 0x17 fires at 1.55 s regardless of DMA-started, DMA-paused,
+    #    g_xf2_polling, or cleared g_audio_engine (cur_engine fallback).
+    for label, kwargs in [
+        ('dma_started=0', dict(dma_started=0)),
+        ('dma_paused=1', dict(dma_paused=1)),
+        ('polling=1', dict(polling=1)),
+        ('cur_engine_fallback', dict(clear_audio_eng=True)),
+    ]:
+        setup_frozen(**kwargs)
+        tick_n(32, trip=True)
+        assert read(0x4001ff34) == 0x5846e017, label
+        reload_os(23)
+
+    # 2. Host DSAR while stalled at stage 7 with busy producer/worker succeeds
+    #    immediately, stops supervision (no reboot), and restores stock decode.
+    setup_frozen(dma_started=1)
+    sentinel = 0x560000
+    stub = bytes([
+        0x0c, 0x20, 0x9f, 0xe5,  # ldr r2, [pc, #12]
+        0x00, 0x30, 0x92, 0xe5,  # ldr r3, [r2]
+        0x01, 0x30, 0x83, 0xe2,  # add r3, r3, #1
+        0x00, 0x30, 0x82, 0xe5,  # str r3, [r2]
+        0x1e, 0xff, 0x2f, 0xe1,  # bx lr
+    ]) + struct.pack('<I', sentinel)
+    cpu.mem_write(0x20c28, stub)
+    cpu.ctl_flush_tb()
+    put(sentinel, 0)
+    put(sym['g_xf2_active'], 1)
+    put(sym['g_xf2_busy'], 1)
+    cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+    put(cop, 1)
+    put(cop + 12, 1)
+    put(timer, start)
+    cpu.mem_write(cmd, bytes(12) + b'\xf7BDSAR' + bytes(16))
+    call(0xa7984, 0xa7988, 0, cmd)
+    assert cpu.mem_read(host, 1)[0] == 0
+    assert read(watch) == 0 and read(sym['g_xf2_active']) == 0
+    assert read(cop) == 0 and read(cop + 12) == 0
+    assert cpu.mem_read(sym['g_xf2_disarming'], 1)[0] == 0
+    # Immediate XF2S reports armed=0, arm_req=0, scsi_code=0.
+    cpu.mem_write(cmd, bytes(12) + b'\xf7BXF2S' + bytes(16))
+    call(0xa7984, 0xddef0, 0, cmd)
+    reply = cpu.reg_read(UC_ARM_REG_R1) & 0xfffffff
+    assert read(reply) == 0x58463248 and not (read(reply + 4) & 0xff010001)
+    # 10 s of IRQs after disarm must NOT reboot.
+    tick_n(200, trip=False)
+    assert read(0x4001ff34) == 0
+    # Stock player takes over cleanly with no reboot.
+    cpu.mem_write(sym['g_xf2_producing'], b'\x00')
+    put(sym['g_xf2_busy'], 0)
+    put(engine + 0x2e48, 0x1002)
+    call(0x10d39c, 0x10d3a0, engine, codec)
+    assert read(sentinel) == 1
+    print('PASS stage-independent 0x17 audio watchdog and immediate DSAR while stalled')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -497,3 +594,4 @@ if not baseline:
     playback(False, controls=True)
     runaway_skip()
     abort_and_fault_hygiene()
+    freeze_watch_and_disarm()

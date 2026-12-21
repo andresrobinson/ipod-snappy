@@ -32,6 +32,7 @@
 
 ## Mini 0.5.2
 
+- Make the XF2 audio-progress watchdog (`0x17`) fire for any armed playing stall after 1.5 s regardless of DMA-started, DMA-paused, polling or `g_audio_engine` gates, and make host `F7 42 DSAR` always disarm immediately without rebooting even while stalled.
 - Unconditionally consume and clear the XF2 IRAM fault mailbox at boot, separate previous-boot (`prev_boot_fault`) from live faults in `XF2S`, add explicit host `F7 42 CLRF` clearing, hook armed Undefined/Prefetch/Data Abort vectors (`0x1b0`/`0x1c8`/`0x1e0`) to record cause `0x19` (`XF_ABORT`), and harden `xf2_fallback_drain` and runaway-skip state clearing.
 - Fix armed XF2 runaway track skipping by letting non-native tracks fall back to stock playback instead of returning early from `decode_body`. Add a runaway-skip guard (>2 track advances in 3 s disarms XF2 and records cause `0x18`), clear unused `XHNG` on track change/disarm, and test all paths in Unicorn and host tests.
 - Add an armed XF2 playback watchdog. A frozen PCM position during normal play triggers REBT with cause 23 after 1.5 seconds. Reproduce the earlier stage 7 timeout and check playback transitions in Unicorn.

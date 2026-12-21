@@ -5165,9 +5165,8 @@ void xf2_host_finish_disarm(void) {
     XF_XHNG = 0;
     if (g_xf2_active) g_seamless_active = 0;
     g_xf2_active = 0u;
-    /* Detach the hooks now. Only the outstanding owners may still
-     * touch the old session, so defer reclamation until they return. */
-    if (!xf2_host_xf2_busy()) xf2_session_end();
+    /* Reclaim session and COP gates immediately so stock takes over cleanly. */
+    xf2_session_end();
 }
 #endif /* PATCH_XFADE2_FAILSAFE */
 static int flush_fifo_to_pcmq(uint8_t *engine, uint32_t pcm_bytes);

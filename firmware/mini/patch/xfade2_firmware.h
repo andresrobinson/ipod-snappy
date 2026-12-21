@@ -76,11 +76,10 @@ static volatile uint32_t g_xf2_polling;
  * heartbeat, timer interrupt or empty DMA refill is not PCM progress. */
 static void xf2_audio_watch(uint32_t now) {
     static uint32_t position, track;
-    volatile uint8_t *e=g_audio_engine;
+    volatile uint8_t *e = g_audio_engine ? g_audio_engine :
+        (g_dev_ctl.cur_tid ? g_dev_ctl.cur_engine : 0);
     if(!e || !xf2_fs_hooks_armed() || g_xf2_disarming || g_xf2_opening ||
-       g_xf2_polling || e[0x2994] || !*(volatile uint32_t *)(e+0x1940) ||
-       *(volatile uint32_t *)(e+0x28) ||
-       ((g_host_overlay>>8)&255u)==1u) {
+       e[0x2994] || ((g_host_overlay>>8)&255u)==1u) {
         g_audio_since=0;
         return;
     }
@@ -223,8 +222,8 @@ static int __attribute__((target("thumb"),noinline)) xf2_capture_decode_gain(uin
         while(!xf_format_known(*(volatile uint32_t *)(engine+0x2e40u),
                                *(volatile uint8_t *)(engine+0x2e48u))) {
             xf2_quiesce();
-            if(!g_xf2_disarming && PP5020_USEC_TIMER-start>=XF2_WAIT_US)xf2_abort_wait(XF_FORMAT);
-            if(g_xf2_disarming || IRAM_POLL_MSG(engine,codec)) {
+            if(xf2_fs_hooks_armed() && PP5020_USEC_TIMER-start>=XF2_WAIT_US)xf2_abort_wait(XF_FORMAT);
+            if(!xf2_fs_hooks_armed() || IRAM_POLL_MSG(engine,codec)) {
                 xf2_cancel(*(uint8_t **)(engine+0x2e80u));
                 g_xf2_active=0;g_seamless_active=0;XF2_COP[0]=XF2_COP[3]=0;return 0;
             }
@@ -243,8 +242,8 @@ static int __attribute__((target("thumb"),noinline)) xf2_capture_decode_gain(uin
     for(;;) {
         uint32_t irq=xf2_irq();int found=xf_gain_find(&g_xf2_gains,key,&g_xf2_decode_gain);xf2_restore(irq);
         if(found){XF2_T.producer_gain=g_xf2_decode_gain;return 1;}
-        if(!g_xf2_disarming && PP5020_USEC_TIMER-t0>=XF2_WAIT_US)xf2_abort_wait(XF_GAIN);
-        if(g_xf2_disarming) {
+        if(xf2_fs_hooks_armed() && PP5020_USEC_TIMER-t0>=XF2_WAIT_US)xf2_abort_wait(XF_GAIN);
+        if(!xf2_fs_hooks_armed()) {
             xf2_cancel(*(uint8_t **)(engine+0x2e80u));
             g_xf2_active=0;g_seamless_active=0;XF2_COP[0]=XF2_COP[3]=0;return 0;
         }
@@ -536,10 +535,9 @@ static void xf2_quiesce(void) {
         if(PP5020_USEC_TIMER-start>=XF2_WAIT_US)break;
         IRAM_YIELD();
     }
-    if(g_xf2_busy && !g_xf2_disarming)xf2_trip(XF_QUIESCE);
+    if(g_xf2_busy && xf2_fs_hooks_armed())xf2_trip(XF_QUIESCE);
 }
 static void __attribute__((target("thumb"),noinline)) xf2_cancel(uint8_t *q) {
-    if(!xf2_fs_hooks_armed() && !g_xf2_disarming)return;
     xf2_quiesce();
     uint32_t irq=xf2_irq();
     if(g_xf2_busy){xf2_restore(irq);return;}
@@ -572,13 +570,13 @@ static int __attribute__((target("thumb"),noinline)) xf2_poll(uint8_t *engine,ui
         g_xf2_worker_at=g_xf2_decode_at=PP5020_USEC_TIMER;
     /* No command pending (113414). Consecutive worker reservations
      * need not quiesce for a no-op poll. */
-    if(!g_xf2_disarming && *(volatile uint32_t *)(engine+0x1310u)) {
+    if(xf2_fs_hooks_armed() && *(volatile uint32_t *)(engine+0x1310u)) {
         *seek=0;return 0;
     }
     /* Exclude new reservations through the stock stop/flush callback. */
     g_xf2_polling=1;
     xf2_quiesce();
-    if(g_xf2_disarming)return 1;
+    if(!xf2_fs_hooks_armed())return 1;
     uint8_t saved=engine[0x1314u];engine[0x1314u]=0xff;
     int stop=IRAM_POLL_MSG(engine,codec);
     uint8_t msg=engine[0x1314u];if(msg==0xff)engine[0x1314u]=saved;
@@ -601,7 +599,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_start_dma(uint8_t *eng
     if(XF2_T.underruns!=XF2_COP[4]) {
         uint32_t irq=xf2_irq();xf2_event_record(8);xf2_restore(irq);
     }
-    if(!g_xf2_disarming && !xf2_dma_starved(engine) && *(int32_t *)(engine+0x1954u)>=(xf_audio_current(&g_xf2)->eof?1:2) && state!=1u && state!=2u) {
+    if(xf2_fs_hooks_armed() && !xf2_dma_starved(engine) && *(int32_t *)(engine+0x1954u)>=(xf_audio_current(&g_xf2)->eof?1:2) && state!=1u && state!=2u) {
         if(!*(uint32_t *)(engine+0x1940u)){IRAM_PCMQ_START(q);xf2_play(7);*(uint32_t *)(engine+0x1940u)=1;}
         else if(*(uint32_t *)(engine+0x28u)){IRAM_PCMQ_RESUME(q);*(uint32_t *)(engine+0x28u)=0;}
     }
@@ -671,7 +669,7 @@ start_source:
     for(uint32_t decode_spins=0;!stopped;decode_spins++) {
         if(decode_spins>=XF2_DECODE_WAIT_CAP)xf2_trip(XF_FRAME);
         if(!flight && (engine[0x2994]==1 || engine[0x2994]==2))decode_spins=0;
-        if(g_xf2_disarming && !flight){stopped=1;break;}
+        if(!xf2_fs_hooks_armed() && !flight){stopped=1;break;}
         int eof=codec_is_eof(codec)!=0;
         if(!flight && (engine[0x2994u]==1u || engine[0x2994u]==2u))goto poll_commands;
         if(!flight && !eof && wr-rd<7u && (decoded>=end || xf_audio_room(&g_xf2)>0u)) {
@@ -757,7 +755,7 @@ detached:
         XF2_COP[3]=0;
         if(!g_xf2_stock_track) {
             xf2_quiesce();
-            if(!g_xf2_stock_track && !g_xf2_disarming)STOCK_EOF_DRAIN(engine);
+            if(!g_xf2_stock_track && xf2_fs_hooks_armed())STOCK_EOF_DRAIN(engine);
         }
         g_xf2_active=0;XF2_COP[0]=XF2_COP[3]=0;g_seamless_active=0;
     }
@@ -768,7 +766,7 @@ restart_seek:
     /* No COP writer is in flight at any poll site. Re-enter normal
      * admission with empty scratch indices, including during tail drain. */
     xf2_cancel(q);
-    if(g_xf2_disarming)goto detached;
+    if(!xf2_fs_hooks_armed())goto detached;
     if(g_xf2_stock_track)return 0;
     uint32_t ms=*(uint32_t *)(engine+0x131cu);
     uint64_t reference=(uint64_t)gapless_udiv64_32((uint64_t)ms*rate,1000u)*frame_bytes;
@@ -843,14 +841,14 @@ static void xf2_drain(uint8_t *engine) {
     uint32_t irq=xf2_irq();
     g_xf2.sources[(g_xf2.writer-1u)&1u].eligible=0;
     xf2_restore(irq);
-    for(uint32_t spin=0;!g_xf2_disarming && g_xf2.reader<g_xf2.writer;spin++){
+    for(uint32_t spin=0;xf2_fs_hooks_armed() && g_xf2.reader<g_xf2.writer;spin++){
         g_xf2_decode_at=PP5020_USEC_TIMER;
         if(spin>=XF2_DECODE_WAIT_CAP)xf2_trip(XF_DRAIN);
         xf2_start_dma(engine,q);xf2_signal(q);IRAM_YIELD();
     }
     if(!g_xf2_stock_track) {
         xf2_quiesce();
-        if(!g_xf2_stock_track && !g_xf2_disarming)STOCK_EOF_DRAIN(engine);
+        if(!g_xf2_stock_track && xf2_fs_hooks_armed())STOCK_EOF_DRAIN(engine);
     }
     g_xf2_active=0;XF2_COP[7]=XF2_COP[0]=XF2_COP[3]=0;g_seamless_active=0;
 }
@@ -873,6 +871,7 @@ void __attribute__((target("thumb"),noinline)) xf2_session_end(void) {
     uint32_t irq=xf2_irq();
     g_audio_engine=0;
     g_xf2_opening=0;
+    g_xf2_polling=0;
     g_xf2_adv_n=0;
     g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
     XF_XHNG=0;

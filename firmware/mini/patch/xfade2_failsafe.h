@@ -194,25 +194,14 @@ static void xf2_host_scsi_arm(void) {
 
 static void xf2_host_scsi_disarm(void) {
     uint32_t irq = xf2_host_irq_save();
-    /* Keep the current ABI through the last COP and worker transaction.
-     * Decoder exit and the UI tick retry without a second host request. */
+    /* Always apply host disarm immediately, even while stalled.
+     * Reclaim session/COP gates, stop supervision (no reboot), and
+     * hand playback back to stock. */
     g_xf2_host_scsi_code = XF2_SCSI_OK;
-    if (xf2_host_xf2_busy()) {
-        /* Stop new admissions after 500 ms, even if the decoder is
-         * suspended. Keep outstanding ownership until the final return.
-         * Repeated DSAR and timer ticks never extend the deadline. */
-        uint32_t now = (*(volatile uint32_t *)0x60005010u);
-        if (!g_xf2_disarming) g_xf2_disarm_since = now;
-        g_xf2_disarming = 1;
-        if (now - g_xf2_disarm_since >= 500000u) {
-            xf2_host_finish_disarm();
-            g_xf2_host_state = XF2_HOST_IDLE;
-        }
-        xf2_host_irq_restore(irq);
-        return;
-    }
-    xf2_host_finish_disarm();
     g_xf2_disarming = 0;
+    g_xf2_opening = 0;
+    g_xf2_pool_wait = 0;
+    xf2_host_finish_disarm();
     xf2_watch_stop();
     g_xf2_host_state = XF2_HOST_IDLE;
     g_xf2_ui_menu_up = 0u;

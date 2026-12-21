@@ -739,9 +739,11 @@ Unicorn reproduces the timeout with CPU publications and a queued slot stuck in 
 
 ### Audio progress while armed
 
-The CPU IRQ samples the same stock PCM position as F7 53 every 50 ms. The worker at `0x151468` calls `0x1204F8`, which advances engine +0x2E08 at `0x120534`. The watch follows the engine through drain until session end. It requires DMA started (+0x1940), no resume pending (+0x28) and normal play (state 0 at +0x2994). Stock `0x1456E4` selects states 3 and 4 for scanning. Pause (1), stop (2), scans, the UI scrub flag, control polling, track setup and disarm discard the interval. Seek messages 5 and 12, decode entry, a changed track ID or a changed sample count restart the interval.
+The CPU IRQ samples the same stock PCM position as F7 53 every 50 ms. The worker at `0x151468` calls `0x1204F8`, which advances engine +0x2E08 at `0x120534`. The watch follows `g_audio_engine` (falling back to `g_dev_ctl.cur_engine` while a track ID is active) through drain and does not gate on DMA started (+0x1940), DMA paused (+0x28) or `g_xf2_polling`, so any armed playing stall (state 0 at +0x2994) trips regardless of stage. Stock `0x1456E4` selects states 3 and 4 for scanning. Pause (1), stop (2), scans, the UI scrub flag, track setup (`g_xf2_opening`, separately bounded by `XF_OPEN` at 3 s) and disarm discard the interval. Seek messages 5 and 12, decode entry, a changed track ID or a changed sample count restart the interval.
 
-More than 1.5 seconds frozen trips cause **23 (`0x17`)** even with live task timestamps. The IRQ cannot safely wait for the decoder, reclaim a DMA slot or transfer a pending COP write to stock. It revokes authorization and uses REBT. Playback does not automatically resume. Cause 23 is separate from the strict `0x16` publication test. Hardware validation of the audio deadline is pending.
+More than 1.5 seconds frozen trips cause **23 (`0x17`)** even with live task timestamps. The IRQ cannot safely wait for the decoder, reclaim a DMA slot or transfer a pending COP write to stock. It revokes authorization and uses REBT. Playback does not automatically resume. Cause 23 is separate from the strict `0x16` publication test.
+
+Host `F7 42 DSAR` always applies immediately, even while stalled: it clears `g_xf2_host_state` to idle, reclaims session and COP gates, stops supervision (`XF2_WATCH_LIVE = 0`, preventing any delayed `XF_DETACH` or `XF_AUDIO_STALL` reboot), and returns playback control to stock without rebooting.
 
 ### Track-boundary fallback, runaway-skip guard and XHNG hygiene
 
@@ -760,9 +762,9 @@ python3 tools/mini/mini_xf2_hang_test.py --check-image build/mini/xf2/image.img
 python3 tests/mini/check_xf2_reset.py
 ```
 
-The XF2 candidate SHA-256 is `3b74090b65d9ceb248b44787173d93cfe60cb0c79d6661cdd859456aa0ff347d`. Filter and GetResource use Thumb bodies with ARM entries to fit the fixed slot. The stock GetResource return goes through an ARM bridge, and `xf2_fault_slot` keeps its stock `0x000944` call in ARM so Thumb callers return via `bx lr`. The payload ends at `0x34C7E0`, leaving 32 bytes. Both published images are unchanged.
+The XF2 candidate SHA-256 is `b1779eb086ff0f3aa313f10d50ea43d7172e7f26a18a9de61ecc6d87dd1d3da7`. Filter and GetResource use Thumb bodies with ARM entries to fit the fixed slot. The stock GetResource return goes through an ARM bridge, and `xf2_fault_slot` keeps its stock `0x000944` call in ARM so Thumb callers return via `bx lr`. The payload ends at `0x34C6E0`, leaving 288 bytes. Both published images are unchanged.
 
-The Unicorn 2.1 check executes both reset paths, scatter loading at `0x01FF64`, the event clear, boot hook and XF2S (including causes 24 and 25, `CLRF`, and a crash without a cause reading `0`). It checks timer wrap, controls, live task timestamps, first-track start with real stock code, non-native track fallback, unused `XHNG` clearing on track change and disarm, the 3-second runaway-skip guard, and armed CPU/COP abort capture (`0x19`). Pass a build directory containing the previous ELF and images as the optional argument to reproduce 90 seconds without a trip. With the new image the same stage 7 freeze reaches REBT at 1.55 seconds. The model omits the external loader.
+The Unicorn 2.1 check executes both reset paths, scatter loading at `0x01FF64`, the event clear, boot hook and XF2S (including causes 24 and 25, `CLRF`, and a crash without a cause reading `0`). It checks timer wrap, controls, live task timestamps, first-track start with real stock code, non-native track fallback, unused `XHNG` clearing on track change and disarm, the 3-second runaway-skip guard, armed CPU/COP abort capture (`0x19`), stage-independent `0x17` audio-stall trips (`+0x1940 == 0`, `+0x28 == 1`, `g_xf2_polling == 1`, `cur_engine` fallback), and immediate `DSAR` while stalled returning control to stock with no reboot. Pass a build directory containing the previous ELF and images as the optional argument to reproduce 90 seconds without a trip. With the new image the same stage 7 freeze reaches REBT at 1.55 seconds. The model omits the external loader.
 
 ### Settings and recovery
 
