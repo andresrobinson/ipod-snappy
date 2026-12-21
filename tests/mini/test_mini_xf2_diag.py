@@ -1,4 +1,4 @@
-"""Host unit tests for tools/mini/mini_xf2_diag.py (XF2D v4 decoding, watch retries, stale detection)."""
+"""Host unit tests for tools/mini/mini_xf2_diag.py (XF2D v5 decoding, watch retries, stale detection)."""
 import json
 import struct
 import sys
@@ -27,14 +27,19 @@ def _make_raw(
     words[98] = 1
     words[99] = 0
     words[100] = (owner & 0xFF) | ((decline & 0xFF) << 8)
+    words[101] = 250
+    words[102] = 120
+    words[103] = 40000
+    words[104] = 85000
+    words[105] = 2
     return struct.pack(f"<{diag.DIAG_WORDS}I", *words)
 
 
-def test_decode_v4_fields():
+def test_decode_v5_fields():
     snap = diag.decode_diag(_make_raw(seq=7, now_us=5000, copied_at=5010, owner=1, decline=0))
     assert snap["magic"] == "XF2D"
-    assert snap["version"] == 4
-    assert snap["size"] == 404
+    assert snap["version"] == 5
+    assert snap["size"] == 424
     assert snap["seq"] == 7
     assert snap["copied_at"] == 5010
     assert snap["q_mbox_empty"] == 1
@@ -46,6 +51,12 @@ def test_decode_v4_fields():
     assert snap["track_owner_name"] == "native"
     assert snap["native_decline_reason"] == 0
     assert snap["native_decline_reason_name"] == "none"
+    assert snap["decode_iters"] == 250
+    assert snap["decode_yields"] == 120
+    assert snap["decode_work_us"] == 40000
+    assert snap["decode_wait_us"] == 85000
+    assert snap["decode_wait_reason"] == 2
+    assert snap["decode_wait_reason_name"] == "arena_full"
 
     declined = diag.decode_diag(_make_raw(seq=8, owner=2, decline=3))
     assert declined["track_owner"] == 2

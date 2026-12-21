@@ -27,9 +27,14 @@ static uint32_t g_xf2_cop[8] __attribute__((aligned(32)));
 #define XF2_COP ((volatile uint32_t *)((uintptr_t)g_xf2_cop|0x10000000u))
 static uint32_t g_xf2_dma_diag[8] __attribute__((aligned(32)));
 #define XF2_DMA_DIAG ((volatile uint32_t *)((uintptr_t)g_xf2_dma_diag|0x10000000u))
+enum xf2_wait_reason {
+    XF2_WAIT_NONE = 0, XF2_WAIT_COP_FLIGHT = 1, XF2_WAIT_ARENA_FULL = 2,
+    XF2_WAIT_PAUSED = 3, XF2_WAIT_SOURCE = 4, XF2_WAIT_TAIL = 5, XF2_WAIT_OTHER = 6
+};
 typedef struct {
     uint32_t frames_decoded, bytes_read, last_read_off, file_chunk_idx, wake_count;
     uint32_t worker_ready_cnt, worker_sleep_cnt, worker_acquire_fail, signal_fail_cnt;
+    uint32_t decode_iters, decode_yields, decode_work_us, decode_wait_us, decode_wait_reason;
     uint8_t flight, eof, wr_minus_rd, pad;
 } xf2_prod_diag_t;
 static volatile xf2_prod_diag_t g_xf2_prod_diag;
@@ -53,6 +58,9 @@ void xf2_cop_publish(void) {
         STOCK_CACHE_FLUSH();XF2_COP[1]++;
         XF2_DMA_DIAG[2]=PP5020_USEC_TIMER;
         XF_PUBLISH_SINCE=0;
+        /* Wake CPU from IRAM_YIELD() (0x77e04 PROC_SLEEP) immediately instead
+         * of waiting up to 10 ms for the next TIMER1/DMA IRQ per AAC frame. */
+        if(on_cop) *(volatile uint32_t *)0x60007000u &= ~0x80000000u;
     }
 }
 __attribute__((naked)) void hook_xf2_cop_publish(void) {
@@ -80,7 +88,8 @@ __asm__(".equ g_xf2_uc, g_xf2 + 0x10000000");
 extern xf_audio g_xf2_uc;
 #define XF2_A (g_xf2_uc)
 static void __attribute__((target("thumb"),noinline)) xf2_check_account(void) {
-    if(xf2_fs_hooks_armed() && g_xf2_active && !xf_audio_account_ok(&XF2_A))
+    if(xf2_fs_hooks_armed() && g_xf2_active && !XF2_A.cancelled &&
+       *xf2_fault_slot() != (XF2_FAULT_TAG | XF_SEEK) && !xf_audio_account_ok(&XF2_A))
         xf2_trip(XF_ACCOUNT);
 }
 static void __attribute__((target("thumb"),noinline)) xf2_seek_crumb(int set) {
@@ -441,7 +450,8 @@ static void __attribute__((target("thumb"),noinline)) xf2_signal(uint8_t *q) {
 }
 static void __attribute__((target("thumb"),noinline)) xf2_signal_ready(uint8_t *q) {
     uint32_t irq=xf2_irq();
-    int wake=g_xf2_active && !g_xf2_busy &&
+    int pool_ok=!g_xf2_pool_wait || XF2_DMA_DIAG[0]!=XF2_DMA_DIAG[3];
+    int wake=g_xf2_active && !g_xf2_busy && pool_ok &&
         (g_xf2_sleeping || *(volatile uint32_t *)(q+0x1fc0u)!=0u) &&
         xf_audio_available(&XF2_A,XF_AUDIO_BLOCK)!=0;
     if(wake)g_xf2_sleeping=1u;
@@ -491,14 +501,15 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_acquire(uint8_t *q,uint
     uint8_t *slot=0;
     IRAM_PCMQ_ACQUIRE(q,&slot);
     if(!slot) {
-        /* 12ab1c returns a slot, but posts no mailbox message. The
-         * producer may already be opening B. Drop ownership, yield and
-         * retry from readiness, servicing pending control messages first. */
+        /* All DMA pool slots are full. Drop ownership and sleep on the stock
+         * mailbox instead of spin-halting CPU in IRAM_YIELD(); xf2_signal_ready
+         * wakes us once XF2_DMA_DIAG[0] advances on a DMA retire. */
         g_xf2_busy=0;
         g_xf2_pool_wait=1;
+        g_xf2_sleeping=1;
+        XF2_DMA_DIAG[3]=XF2_DMA_DIAG[0];
         g_xf2_prod_diag.worker_acquire_fail++;
         if(PP5020_USEC_TIMER-g_xf2_worker_at>=2000000u)xf2_abort_wait(XF_POOL);
-        IRAM_YIELD();
         return 0;
     }
     g_xf2_pool_wait=0;
@@ -508,8 +519,7 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_acquire(uint8_t *q,uint
 }
 __attribute__((naked)) void hook_xf2_acquire(void) {
     __asm__ volatile("push {r2,r3,ip,lr}\nbl xf2_worker_acquire\ncmp r0,#0\npop {r2,r3,ip,lr}\n"
-                     "ldrne pc,=0x15134c\nadd r0,r4,#0x2000\nldr r0,[r0,#-64]\n"
-                     "cmp r0,#0\nldreq pc,=0x151330\nldr pc,=0x151324\n.ltorg\n");
+                     "ldrne pc,=0x15134c\nldr pc,=0x151330\n.ltorg\n");
 }
 /* 151360 has the original process ABI. q = descriptor - 88. */
 static uint32_t __attribute__((target("thumb"),noinline)) xf2_process(uint8_t *engine,uint8_t *format,uint8_t *pcm,uint32_t bytes) {
@@ -620,12 +630,13 @@ static void __attribute__((target("thumb"),noinline)) xf2_cancel(uint8_t *q) {
     ((void (*)(void *))0x1207d4u)(engine);
     *(uint32_t *)(engine+0x28)=0;
     g_xf2_polling=0;
+    g_xf2_pool_wait=0;
     irq=xf2_irq();uint32_t errors=XF2_A.emergencies;(void)xf_audio_cancel_ack(&XF2_A,++g_xf2_epoch,1,1);XF2_A.emergencies=errors;g_xf2_gained=(xf_audio_marks){0};xf2_restore(irq);
     STOCK_CACHE_FLUSH();
 }
 static void __attribute__((target("thumb"),noinline)) xf2_handback(uint8_t *engine,uint8_t *q) {
     xf2_cancel(q);
-    g_xf2_active=0;g_xf2_producing=0;g_xf2_need_handback=0;g_seamless_active=0;
+    g_xf2_active=0;g_xf2_producing=0;g_xf2_need_handback=0;g_seamless_active=0;g_xf2_pool_wait=0;
     g_ring_wr=g_ring_rd=g_fifo_len=0;
 #ifdef PATCH_CROSSFADE
     g_xfade_pending=g_xfade_len=g_xfade_rd=g_xfade_total=0;
@@ -714,6 +725,13 @@ static uint32_t __attribute__((target("thumb"),noinline)) xf2_native_decline_rea
 static int __attribute__((target("thumb"),noinline)) xf2_native_ok(uint8_t *engine,uint32_t *codec,const gapless_entry_t *entry,uint32_t packet) {
     return xf2_native_decline_reason(engine,codec,entry,packet)==XF2_DECLINE_NONE;
 }
+static void __attribute__((target("thumb"),noinline)) xf2_decode_yield(uint32_t reason) {
+    uint32_t t0=PP5020_USEC_TIMER;
+    g_xf2_prod_diag.decode_wait_reason=reason;
+    g_xf2_prod_diag.decode_yields++;
+    IRAM_YIELD();
+    g_xf2_prod_diag.decode_wait_us+=PP5020_USEC_TIMER-t0;
+}
 static int __attribute__((target("thumb"),noinline)) xf2_decode(uint8_t *engine,uint32_t *codec,const gapless_entry_t *entry,
                       uint32_t packet,uint64_t *decoded_io,uint64_t begin,uint64_t end) {
     uint32_t reason=xf2_native_decline_reason(engine,codec,entry,packet);
@@ -762,17 +780,19 @@ start_source:
             stopped=1;break;
         }
         if(seek)goto restart_seek;
-        IRAM_YIELD();
+        xf2_decode_yield(XF2_WAIT_SOURCE);
     }
     xf2_seek_crumb(0);
     xf2_play(3);
     if(seek)IRAM_YIELD();
     XF2_COP[0]=1u;
     STOCK_CACHE_FLUSH();
-    uint32_t rd=0,wr=0;int flight=0;
+    uint32_t rd=0,wr=0;int flight=0,ready=0;
     uint16_t offsets[8],lengths[8];uint32_t partial=0;
     uint32_t irq=xf2_irq();xf2_event_record(2);xf2_restore(irq);
     for(uint32_t decode_spins=0;!stopped;decode_spins++) {
+        uint32_t iter_t0=PP5020_USEC_TIMER;
+        g_xf2_prod_diag.decode_iters++;
         int did_work=0;
         if(decode_spins>=XF2_DECODE_WAIT_CAP)xf2_trip(XF_FRAME);
         if(!flight && (engine[0x2994]==1 || engine[0x2994]==2))decode_spins=0;
@@ -783,7 +803,8 @@ start_source:
             uint8_t *out=scratch_slot(wr&7u);
             if(codec_decode_frame(codec,out,1000u)){flight=1;g_xf2_prod_diag.flight=1;did_work=1;}
         }
-        if(flight && codec_is_frame_ready(codec)) {
+        if(flight && (ready || codec_is_frame_ready(codec))) {
+            ready=0;
             /* MP3/ALAC Decode return synchronously after their DSP leaf; unlike
              * AAC they publish their codec-local count on this CPU. */
             if(*codec!=0x2398cu)STOCK_CACHE_FLUSH();
@@ -844,14 +865,25 @@ start_source:
         }
         /* Commands cannot discard a COP output reservation. Poll only after
          * its writer has acknowledged completion/publication. */
-        if(flight){IRAM_YIELD();continue;}
+        if(flight) {
+            g_xf2_prod_diag.decode_work_us+=PP5020_USEC_TIMER-iter_t0;
+            xf2_decode_yield(XF2_WAIT_COP_FLIGHT);
+            uint32_t pw=PP5020_USEC_TIMER;
+            for(uint32_t k=0;k<32u && !(ready=codec_is_frame_ready(codec)) && PP5020_USEC_TIMER-pw<64u;k++) {}
+            continue;
+        }
 poll_commands:
+        g_xf2_prod_diag.decode_work_us+=PP5020_USEC_TIMER-iter_t0;
         if(xf2_poll(engine,codec,&seek)){
             if(!xf2_fs_hooks_armed() || g_xf2_stock_track)goto handback;
             stopped=1;break;
         }
         if(seek)goto restart_seek;
-        if(!did_work)IRAM_YIELD();
+        if(!did_work) {
+            uint32_t reason=(engine[0x2994u]==1u || engine[0x2994u]==2u)?XF2_WAIT_PAUSED:
+                (xf_audio_room(&XF2_A)==0u?XF2_WAIT_ARENA_FULL:XF2_WAIT_OTHER);
+            xf2_decode_yield(reason);
+        }
     }
     if(stopped){
         xf2_cancel(q);
@@ -874,7 +906,7 @@ detached:
                 xf2_cancel(q);break;
             }
             if(seek)goto restart_seek;
-            IRAM_YIELD();
+            xf2_decode_yield(XF2_WAIT_TAIL);
         }
         XF2_COP[3]=0;
         if(!g_xf2_stock_track) {
@@ -1027,7 +1059,7 @@ void __attribute__((target("thumb"),noinline)) xf2_session_end(void) {
 
 #ifdef PATCH_XFADE2_FAILSAFE
 #define XF2_DIAG_MAGIC   0x58463244u /* "XF2D" */
-#define XF2_DIAG_VERSION 4u
+#define XF2_DIAG_VERSION 5u
 typedef struct {
     uint32_t magic, version, size, now_us;
     uint32_t xf_writer, xf_reader, xf_used, xf_a_published, xf_a_consumed, xf_a_end, xf_flags;
@@ -1044,6 +1076,7 @@ typedef struct {
     uint32_t seq, copied_at, q_mbox_empty;
     uint32_t worker_ready_cnt, worker_sleep_cnt, worker_acquire_fail, signal_fail_cnt;
     uint32_t track_owner_info;
+    uint32_t decode_iters, decode_yields, decode_work_us, decode_wait_us, decode_wait_reason;
 } xf2_diag_t;
 static xf2_diag_t g_xf2_diag __attribute__((aligned(32)));
 static volatile uint32_t g_xf2_diag_seq;
@@ -1132,6 +1165,8 @@ const void * __attribute__((target("thumb"),noinline)) xf2_diag_snapshot(uint32_
     memcpy(p, (const void *)&g_xf2_prod_diag.worker_ready_cnt, 16u);
     p += 4;
     *p++ = (uint32_t)g_xf2_track_owner | ((uint32_t)g_xf2_decline_reason << 8);
+    memcpy(p, (const void *)&g_xf2_prod_diag.decode_iters, 20u);
+    p += 5;
     return base;
 }
 #endif

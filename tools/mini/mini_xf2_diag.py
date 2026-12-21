@@ -14,13 +14,22 @@ import ipod_ctl as c  # noqa: E402
 
 SERIAL = c.MINI_SERIAL
 MAGIC = 0x58463244  # "XF2D"
-VERSION = 4
-DIAG_WORDS = 101
+VERSION = 5
+DIAG_WORDS = 106
 DIAG_SIZE = DIAG_WORDS * 4
 PLAY_TAG = 0x58465000
 FAULT_TAG = 0x5846E000
 STAGE_RING_LEN = 16
 OWNER_NAMES = {0: "none", 1: "native", 2: "stock"}
+WAIT_REASON_NAMES = {
+    0: "none",
+    1: "cop_flight",
+    2: "arena_full",
+    3: "paused",
+    4: "source_wait",
+    5: "tail_drain",
+    6: "idle_other",
+}
 DECLINE_NAMES = {
     0: "none",
     1: "disarmed",
@@ -56,7 +65,7 @@ def vendor42(tag: bytes) -> bytes:
 
 
 def decode_diag(raw: bytes) -> dict:
-    """Decode a 400-byte F7 42 XF2D v3 snapshot into a structured dict."""
+    """Decode a 424-byte F7 42 XF2D v5 snapshot into a structured dict."""
     if len(raw) < DIAG_SIZE:
         raise RuntimeError(f"truncated XF2D snapshot ({len(raw)} bytes, expected {DIAG_SIZE})")
     w = struct.unpack_from(f"<{DIAG_WORDS}I", raw)
@@ -84,11 +93,12 @@ def decode_diag(raw: bytes) -> dict:
 
     last_play_stage = (last_play_raw ^ PLAY_TAG) if (last_play_raw ^ PLAY_TAG) <= 7 else 0
     last_play_fault = (
-        (last_play_raw ^ FAULT_TAG) if 1 <= (last_play_raw ^ FAULT_TAG) <= 26 else 0
+        (last_play_raw ^ FAULT_TAG) if 1 <= (last_play_raw ^ FAULT_TAG) <= 27 else 0
     )
     owner_word = w[100]
     track_owner = owner_word & 0xFF
     decline_reason = (owner_word >> 8) & 0xFF
+    wait_reason = w[105]
 
     return {
         "magic": "XF2D",
@@ -206,6 +216,15 @@ def decode_diag(raw: bytes) -> dict:
         "native_decline_reason": decline_reason,
         "native_decline_reason_name": DECLINE_NAMES.get(
             decline_reason, f"unknown({decline_reason})"
+        ),
+        # Producer decode/wait profiling counters (v5)
+        "decode_iters": w[101],
+        "decode_yields": w[102],
+        "decode_work_us": w[103],
+        "decode_wait_us": w[104],
+        "decode_wait_reason": wait_reason,
+        "decode_wait_reason_name": WAIT_REASON_NAMES.get(
+            wait_reason, f"unknown({wait_reason})"
         ),
     }
 

@@ -162,7 +162,7 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
         if(state==1 || state==2)g_xf2_worker_at=now;
         else if(now-g_xf2_worker_at>=XF2_STALL_US)xf2_trip(XF_WORKER);
     }
-    if(g_xf2_active && !g_xf2_busy && g_xf2_sleeping)
+    if(g_xf2_active && !g_xf2_busy && g_xf2_sleeping && !g_xf2_pool_wait)
         g_xf2_worker_at=now;
     if((g_xf2_active || g_xf2_busy) && now-g_xf2_worker_at>=XF2_STALL_US)
         xf2_trip(g_xf2_pool_wait ? XF_POOL : XF_WORKER);

@@ -1395,6 +1395,9 @@ static uint32_t hash_path_ascii_len(const char *s, uint32_t len) {
     return h ? h : 1u;
 }
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static uint32_t hash_path_auto(const uint8_t *p, uint32_t max_chars) {
     /* Detect UTF-16LE (p[0]!=0, p[1]==0) or UTF-16BE (p[0]==0, p[1]!=0) vs ASCII */
     if ((p[0] != 0u && p[1] == 0u) || (p[0] == 0u && p[1] != 0u)) {
@@ -1984,6 +1987,9 @@ static void dev_ctl_refresh_ui_state(void) {
 #endif
 }
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static void dev_ctl_exec_on_ui(void) {
     if (!g_dev_ctl.pending) return;
     uint32_t op   = g_dev_ctl.op;
@@ -5245,6 +5251,9 @@ void xf2_host_finish_disarm(void) {
     xf2_session_end();
 }
 #endif /* PATCH_XFADE2_FAILSAFE */
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static int flush_fifo_to_pcmq(uint8_t *engine, uint32_t pcm_bytes);
 #ifdef PATCH_RATE_SWITCH_TEST
 static int flush_direct_to_pcmq(uint8_t *engine, const uint8_t *src, uint32_t pcm_bytes);

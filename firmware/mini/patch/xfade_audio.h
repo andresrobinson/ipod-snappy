@@ -94,6 +94,12 @@ static inline XF_AUDIO_THUMB uint32_t xf_audio_used(const xf_audio *s) {
     return u;
 }
 static inline void xf_audio_init(xf_audio *s, uint32_t epoch) {
+    /* Fence accounting readers before zeroing sources/writer/reader so a
+     * cross-core or IRQ observer never sees transient consumed > published. */
+    s->cancelled=1;
+    __asm__ volatile("" ::: "memory");
+    s->writer=0;s->reader=0;
+    __asm__ volatile("" ::: "memory");
     *s=(xf_audio){0};s->epoch=epoch;s->low_water=XF_AUDIO_CAP;
 }
 static inline xf_audio_source *xf_audio_current(xf_audio *s) {

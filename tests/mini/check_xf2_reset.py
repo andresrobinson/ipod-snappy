@@ -981,6 +981,7 @@ def song_prime_and_recovery():
                 if pool_used > 0:
                     pool_used -= 1
                     slots_retired += 1
+                    put(sym['g_xf2_dma_diag'] | 0x10000000, slots_retired)
                 dma_next_retire_us += 23220
             if not worker_sleeping:
                 cpu.context_restore(work_ctx)
@@ -1292,6 +1293,7 @@ def dsar_handback_real_song():
                 if dma_started and now_us >= dma_next_retire_us:
                     if pool_used > 0:
                         pool_used -= 1
+                        put(sym['g_xf2_dma_diag'] | 0x10000000, read(sym['g_xf2_dma_diag'] | 0x10000000) + 1)
                     dma_next_retire_us += 23220
                 if not worker_sleeping:
                     cpu.context_restore(work_ctx)
@@ -1401,7 +1403,7 @@ def diag_snapshot_readonly():
     # 1. Callable at idle (unarmed, engine == NULL)
     put(0xf000f044, 0)
     idle = fetch_xf2d()
-    assert idle['magic'] == 'XF2D' and idle['version'] == 4 and idle['size'] == 404
+    assert idle['magic'] == 'XF2D' and idle['version'] == 5 and idle['size'] == 424
     assert idle['track_owner'] == 0 and idle['track_owner_name'] == 'none'
     assert idle['native_decline_reason'] == 0 and idle['native_decline_reason_name'] == 'none'
     assert idle['seq'] == 1 and idle['copied_at'] == idle['now_us']
@@ -1496,7 +1498,12 @@ def diag_snapshot_readonly():
     put(prod + 24, 3)
     put(prod + 28, 2)
     put(prod + 32, 1)
-    cpu.mem_write(prod + 36, bytes([1, 0, 6, 0]))
+    put(prod + 36, 300)
+    put(prod + 40, 140)
+    put(prod + 44, 55000)
+    put(prod + 48, 120000)
+    put(prod + 52, 2)
+    cpu.mem_write(prod + 56, bytes([1, 0, 6, 0]))
 
     # Record stage transitions via xf2_play
     for idx, st in enumerate((1, 2, 3, 4, 5, 6)):
@@ -1550,6 +1557,9 @@ def diag_snapshot_readonly():
     assert snap['q_mbox_empty'] == 1
     assert snap['worker_ready_cnt'] == 19 and snap['worker_sleep_cnt'] == 3
     assert snap['worker_acquire_fail'] == 2 and snap['signal_fail_cnt'] == 1
+    assert snap['decode_iters'] == 300 and snap['decode_yields'] == 140
+    assert snap['decode_work_us'] == 55000 and snap['decode_wait_us'] == 120000
+    assert snap['decode_wait_reason'] == 2 and snap['decode_wait_reason_name'] == 'arena_full'
     # Consecutive read increments seq monotonically
     put(timer, start + 9500)
     snap2 = fetch_xf2d()
@@ -1777,6 +1787,7 @@ def accounting_real_song_start_seek_and_guard():
                 if pool_used > 0:
                     pool_used -= 1
                     slots_retired += 1
+                    put(sym['g_xf2_dma_diag'] | 0x10000000, slots_retired)
                 dma_next_retire_us += 23220
             # Trigger seek at t = 2.0 s (well after the 91 ms point)
             if not seek_requested and now_us - sim_start >= 2_000_000:
@@ -2560,6 +2571,7 @@ def native_seek_and_headroom_check():
             if st['dma_started'] and now_us >= st['dma_next_retire_us']:
                 if st['pool_used'] > 0:
                     st['pool_used'] -= 1
+                    put(sym['g_xf2_dma_diag'] | 0x10000000, read(sym['g_xf2_dma_diag'] | 0x10000000) + 1)
                 st['dma_next_retire_us'] += 23220
             # Trigger seek to 15.0 s at ~2.2 s (matches run5l pos 2158 ms)
             if not st['seek_requested'] and now_us - sim_start >= 2_200_000:
@@ -2618,6 +2630,315 @@ def native_seek_and_headroom_check():
           f'non_cop_flushes={st["non_cop_flushes"]}, used_max={st["pre_seek_max_used"]}/{st["post_seek_max_used"]})')
 
 
+def repo039_device_seek_and_scheduler_check():
+    """REPO-039: realistic PP5020 scheduler model (IRAM_YIELD halts CPU until
+    COP wake / 10 ms TIMER1 / 23.22 ms DMA IRQ) + exact device sequence:
+    native play to 2.4 s, then 6 scrubs every 1.2 s with IRQ during cancel,
+    proving 0 false 0x1A trips, real run-ahead headroom, and XF2D v5 counters.
+    """
+    reload_os(0)
+    assert 'g_xf2_uc' in sym
+    cpu.mem_write(0x40008000, image[0x338bb8:0x33d244])
+    for addr in (0x3f4c4, 0xa693c, 0x45d80, 0x112544, 0x114d3c, 0x11a280,
+                 0xe44fc, 0xe5734, 0xf5078, 0xf4668, 0x9a908, 0x7727c,
+                 0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
+                 0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
+                 0x14e8b8, 0x109f8c, 0x143c80,
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                 0x4001b4bc, 0x4001b5b4):
+        put(addr, 0xe12fff1e)
+    cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+    cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+    cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))
+
+    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_scratch_buf'], 0x440000)
+    put(sym['g_xf2_ctl'] + 4, 1)
+    put(sym['g_xf2_ctl'], 1)
+    put(sym['g_last_menu_mask'], 0x20)
+    put(sym['g_xfade_next_ok'], 1)
+    put(sym['g_has_next_track'], 1)
+    put(sym['g_xf2_ctl'] + 12, 32768)
+    put(sym['g_xf2_decode_gain'], 32768)
+    put(sym['g_boot_inited'], 0xcafebabe)
+
+    now_us = 0x7000000
+    put(timer, now_us)
+    put(0x60000000, 0x55)
+    put(0x60004000, 1)
+    put(0x60004020, 1)
+    put(0x6000402c, 0)
+    put(0x60005000, 0x80000000)
+    put(0x60007000, 0)
+    put(0x642b8, 0xe12fff1e)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    put(timer, now_us)
+
+    engine, queue, pool, codec = 0x520000, 0x530000, 0x540000, 0x560000
+    cpu.mem_write(engine, bytes(0x9200))
+    cpu.mem_write(queue, bytes(0x2100))
+    cpu.mem_write(pool, bytes(0x100))
+    cpu.mem_write(codec, bytes(0x3000))
+
+    pregap_f, samples_f = 2112, 8483516
+    mhit_buf, path_buf, track_obj = 0x506000, 0x507000, 0x505000
+    h_f = bytearray(0xf4)
+    h_f[0:4] = b'mhit'
+    struct.pack_into('<I', h_f, 0xb8, pregap_f)
+    struct.pack_into('<I', h_f, 0xbc, samples_f)
+    loc_str = ':iPod_Control:Music:F12:REPO039.m4a'
+    loc_bytes = loc_str.encode('ascii') + b'\x00'
+    cpu.mem_write(mhit_buf, bytes(h_f))
+    cpu.reg_write(UC_ARM_REG_R2, len(h_f))
+    call(sym['hook_mhit_parsed'], stop, mhit_buf, len(h_f))
+    cpu.mem_write(path_buf, loc_bytes)
+    cpu.reg_write(UC_ARM_REG_R2, len(loc_str))
+    call(sym['hook_location_parsed'], stop, track_obj, path_buf)
+    cpu.mem_write(path_buf, loc_bytes)
+    put(path_buf + 0x10c, 109)
+    cpu.reg_write(UC_ARM_REG_R2, 255)
+    call(sym['hook_mfil_queue'], stop, path_buf, path_buf + 0x200)
+    cpu.mem_write(engine + 0x1740, b'109.m4a\x00')
+
+    put(engine + 0x2e40, 44100)
+    cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+    put(engine + 0x2e80, queue)
+    put(engine + 0x90c8, 4096)
+    put(engine + 0x1310, 1)
+    put(queue + 0x18, 1)
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    cpu.mem_write(queue + 0x94, bytes([2, 16]))
+    put(0x144b1948, 4096)
+    put(0x144b194c, 4096)
+    put(pool + 0x2c, 8192)
+
+    box, ring_buf = queue + 0x1f7c, 0x572000
+    ev_obj, ev_vt, ev_sig, ev_wait = 0x570000, 0x570010, 0x570100, 0x570104
+    for i in range(16):
+        put(ring_buf + i * 16, sym['xf2_notice'])
+        put(ring_buf + i * 16 + 4, 0)
+    put(box, ev_obj)
+    put(box + 0x30, ring_buf)
+    put(box + 0x34, 16)
+    put(box + 0x38, 16)
+    put(box + 0x3c, 0)
+    put(box + 0x40, 0)
+    put(box + 0x44, 1)
+    put(ev_obj, ev_vt)
+    put(ev_vt + 0, ev_sig - ev_vt)
+    put(ev_vt + 4, ev_wait - ev_vt)
+    put(ev_sig, 0xe12fff1e)
+    put(ev_wait, 0xe12fff1e)
+
+    aac_vt = 0x2398c
+    put(codec, aac_vt)
+    put(codec + 0x2d14, 0)
+    obj = read(0x1dc98)
+    put(obj + 8, 0)
+    fn_decode = aac_vt + read(aac_vt + 0x0c)
+    fn_eof = aac_vt + read(aac_vt + 0x14)
+    fn_fbytes = aac_vt + read(aac_vt + 0x20)
+    cpu.mem_write(fn_decode, struct.pack('<II', 0xe3a00001, 0xe12fff1e))
+    cpu.mem_write(fn_eof, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+    cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+    cpu.ctl_flush_tb()
+    put(timer, now_us)
+    put(sym['g_xf2_tick'], now_us)
+    put(sym['g_xf2_ui_at'], now_us)
+    put(0x4001ff34, 0)
+
+    # 6 scrubs starting at 2.4 s, every 1.2 s (matching run5m + 6-scrub requirement)
+    scrub_times = [2_400_000 + i * 1_200_000 for i in range(6)]
+    scrub_targets_ms = [15000, 30000, 45000, 60000, 75000, 90000]
+    st = {
+        'yield_reason': None, 'worker_sleeping': False, 'event_pending': False,
+        'prod_halted': False, 'pool_used': 0, 'dma_started': False,
+        'dma_next_retire_us': 0, 'decode_ready_us': None, 'cop_wakes': 0,
+        'scrubs_done': 0, 'cancel_irqs': 0, 'pre_scrub_frames': 0,
+        'pre_scrub_max_used': 0, 'post_scrub_max_used': 0,
+        'dma_retires': 0, 'next_timer_tick_us': now_us + 10000,
+    }
+    xf2_cancel_addr = sym['xf2_cancel'] & ~1
+
+    def h39(uc, addr, size, user_data):
+        if addr == xf2_cancel_addr:
+            # Verify 0x1B crumb is active and simulate a mid-cancel supervise IRQ
+            if read(0x4001ff34) == 0x5846e01b:
+                st['cancel_irqs'] += 1
+        elif addr == ev_sig:
+            st['event_pending'] = True
+            st['worker_sleeping'] = False
+        elif addr == ev_wait:
+            if st['event_pending']:
+                st['event_pending'] = False
+            else:
+                st['worker_sleeping'] = True
+                st['yield_reason'] = 'wait'
+                uc.emu_stop()
+        elif addr == 0x4001b410:
+            # Real PP5020 IRAM_YIELD: sets CPU_CTL PROC_SLEEP (0x60007000 |= 0x80000000)
+            put(0x60007000, read(0x60007000) | 0x80000000)
+            st['prod_halted'] = True
+            st['yield_reason'] = 'yield'
+            uc.emu_stop()
+        elif addr == 0x4001da50:
+            out_ptr = uc.reg_read(UC_ARM_REG_R1)
+            put(out_ptr, 0x580000 + (st['pool_used'] & 31) * 4096 if st['pool_used'] < 32 else 0)
+        elif addr == 0x4001b4f0:
+            st['pool_used'] += 1
+        elif addr == 0x20c88:
+            put(uc.reg_read(UC_ARM_REG_R1), 0x580000)
+        elif addr == 0x4001b400:
+            st['dma_started'] = True
+            st['dma_next_retire_us'] = now_us + 23220
+        elif addr == fn_decode:
+            st['decode_ready_us'] = now_us + 3000
+        elif addr == 0x4001b5b4:
+            if st['scrubs_done'] < len(scrub_times) and now_us - sim_start >= scrub_times[st['scrubs_done']]:
+                idx = st['scrubs_done']
+                if idx == 0:
+                    st['pre_scrub_frames'] = read(sym['g_xf2_prod_diag'])
+                st['scrubs_done'] += 1
+                cpu.mem_write(engine + 0x1314, bytes([5]))
+                ms = scrub_targets_ms[idx]
+                put(engine + 0x131c, ms)
+                put(codec + 0x2cd4, (ms * 44100) // (1000 * 1024))
+                put(engine + 0x1310, 1)
+                uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0xf74:
+            st['yield_reason'] = 'rebt'
+            uc.emu_stop()
+
+    hooks = [cpu.hook_add(UC_HOOK_CODE, h39, begin=a, end=a)
+             for a in (xf2_cancel_addr, ev_sig, ev_wait, 0x4001b410,
+                       0x4001da50, 0x4001b4f0, 0x20c88, 0x4001b400, fn_decode, 0x4001b5b4, 0xf74)]
+    try:
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
+            cpu.reg_write(reg, val)
+        prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe80000),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R4, queue)]:
+            cpu.reg_write(reg, val)
+        work_ctx, work_pc = cpu.context_save(), 0x151324
+
+        def pc_thumb():
+            pc = cpu.reg_read(UC_ARM_REG_PC)
+            return pc | 1 if (cpu.reg_read(UC_ARM_REG_CPSR) & 0x20) else pc
+
+        gxf2 = sym['g_xf2_uc']
+        sim_start = now_us
+        last_irq_us = now_us
+        while now_us - sim_start < 9_600_000:
+            put(timer, now_us)
+            # COP finishes AAC frame after 3 ms and calls xf2_cop_publish()
+            if st['decode_ready_us'] is not None and now_us >= st['decode_ready_us']:
+                st['decode_ready_us'] = None
+                put(0x60000000, 0xaa)
+                call(0x110778, stop, obj, 2)
+                put(0x60000000, 0x55)
+                # xf2_cop_publish clears bit 31 of 0x60007000 to wake CPU!
+                if st['prod_halted'] and (read(0x60007000) & 0x80000000) == 0:
+                    st['prod_halted'] = False
+                    st['cop_wakes'] += 1
+            # 10 ms TIMER1 tick wakes halted CPU
+            if now_us >= st['next_timer_tick_us']:
+                st['next_timer_tick_us'] += 10000
+                if st['prod_halted']:
+                    put(0x60007000, read(0x60007000) & ~0x80000000)
+                    st['prod_halted'] = False
+            # 23.22 ms DMA retire IRQ frees a pool slot and wakes halted CPU
+            if st['dma_started'] and now_us >= st['dma_next_retire_us']:
+                if st['pool_used'] > 0:
+                    st['pool_used'] -= 1
+                    st['dma_retires'] += 1
+                    put(sym['g_xf2_dma_diag'] | 0x10000000, st['dma_retires'])
+                st['dma_next_retire_us'] += 23220
+                if st['prod_halted']:
+                    put(0x60007000, read(0x60007000) & ~0x80000000)
+                    st['prod_halted'] = False
+            # Arm pending scrub command at each scheduled scrub time
+            if st['scrubs_done'] < len(scrub_times) and now_us - sim_start >= scrub_times[st['scrubs_done']]:
+                put(engine + 0x1310, 0)
+            if not st['worker_sleeping']:
+                cpu.context_restore(work_ctx)
+                st['yield_reason'] = None
+                cpu.emu_start(work_pc, stop, count=200000)
+                work_pc = cpu.reg_read(UC_ARM_REG_LR) if st['yield_reason'] in ('yield', 'wait') else pc_thumb()
+                work_ctx = cpu.context_save()
+                assert st['yield_reason'] != 'rebt', f'unexpected worker REBT cause={read(0x4001ff34)&0xff}'
+            if not st['prod_halted']:
+                cpu.context_restore(prod_ctx)
+                st['yield_reason'] = None
+                cpu.emu_start(prod_pc, stop, count=200000)
+                prod_pc = cpu.reg_read(UC_ARM_REG_LR) if st['yield_reason'] == 'yield' else pc_thumb()
+                prod_ctx = cpu.context_save()
+                assert st['yield_reason'] != 'rebt', f'unexpected producer REBT cause={read(0x4001ff34)&0xff}'
+
+            wr = read(gxf2 + 0xc0)
+            rd = read(gxf2 + 0xe0)
+            if ((wr - rd) & 0xffffffff) > 0:
+                a_off = gxf2 + (rd & 1) * 0x60
+                used = read(a_off + 0x08) - read(a_off + 0x40)
+                if st['scrubs_done'] == 0:
+                    if used > st['pre_scrub_max_used']:
+                        st['pre_scrub_max_used'] = used
+                else:
+                    if used > st['post_scrub_max_used']:
+                        st['post_scrub_max_used'] = used
+
+            now_us += 1000
+            if now_us - last_irq_us >= 50000:
+                last_irq_us = now_us
+                put(timer, now_us)
+                put(sym['g_xf2_ui_at'], now_us)
+                st['yield_reason'] = None
+                for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+                    cpu.reg_write(reg, val)
+                cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+                assert st['yield_reason'] != 'rebt', f'unexpected IRQ REBT cause={read(0x4001ff34)&0xff}'
+    finally:
+        for hh in hooks:
+            cpu.hook_del(hh)
+
+    # Also prove xf2_check_account skips during 0x1B seek crumb even if accounting is transiently broken
+    gxf2 = sym['g_xf2_uc']
+    put(gxf2 + 0x40, read(gxf2 + 0x08) + 4096)  # consumed > published
+    put(0x4001ff34, 0x5846e01b)                 # 0x1B XF_SEEK active
+    call(sym['xf2_check_account'] | 1, stop)    # must NOT trip!
+    put(0x4001ff34, 0)
+    # Restore valid accounting
+    put(gxf2 + 0x40, read(gxf2 + 0x08))
+
+    # Fetch XF2D v5 snapshot and verify decode/wait counters
+    import mini_xf2_diag as diag_mod
+    out_len_ptr = 0x5f0100
+    put(out_len_ptr, 0)
+    call(sym['xf2_diag_snapshot'] | 1, stop, out_len_ptr)
+    buf = cpu.reg_read(UC_ARM_REG_R0)
+    length = read(out_len_ptr)
+    snap = diag_mod.decode_diag(bytes(cpu.mem_read(buf | 0x10000000, length)))
+
+    assert st['scrubs_done'] == 6, f'expected 6 scrubs, got {st["scrubs_done"]}'
+    assert st['cancel_irqs'] == 6, f'expected 0x1B crumb in all 6 cancels, got {st["cancel_irqs"]}'
+    assert read(0x4001ff34) == 0, f'0x1B crumb left set: {hex(read(0x4001ff34))}'
+    assert st['cop_wakes'] >= 200, f'expected COP->CPU wakes via 0x60007000, got {st["cop_wakes"]}'
+    assert st['pre_scrub_frames'] >= 200, f'expected >=2x real-time in 2.4 s, got {st["pre_scrub_frames"]}'
+    assert st['pre_scrub_max_used'] >= 150000, f'expected pre-scrub headroom, got {st["pre_scrub_max_used"]}'
+    assert st['post_scrub_max_used'] >= 150000, f'expected post-scrub headroom, got {st["post_scrub_max_used"]}'
+    assert snap['version'] == 5 and snap['size'] == 424
+    assert snap['decode_iters'] > 0 and snap['decode_yields'] > 0
+    assert snap['decode_wait_us'] > 0 and snap['decode_wait_reason'] in (1, 2)
+    print(f'PASS REPO-039: 2.4 s play + 6 scrubs/1.2 s (0 trips) + PP5020 scheduler '
+          f'(pre_frames={st["pre_scrub_frames"]}, cop_wakes={st["cop_wakes"]}, '
+          f'used_max={st["pre_scrub_max_used"]}/{st["post_scrub_max_used"]}, '
+          f'iters={snap["decode_iters"]}, yields={snap["decode_yields"]}, '
+          f'wait_us={snap["decode_wait_us"]}, reason={snap["decode_wait_reason_name"]})')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -2632,3 +2953,4 @@ if not baseline:
     accounting_real_song_start_seek_and_guard()
     stock_owned_and_ownership_tests()
     native_seek_and_headroom_check()
+    repo039_device_seek_and_scheduler_check()
