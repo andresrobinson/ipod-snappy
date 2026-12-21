@@ -68,8 +68,10 @@ static inline void xf_audio_heard(xf_audio *s,xf_audio_source *b,uint32_t bucket
 }
 #ifdef PATCH_XFADE2
 #define XF_AUDIO_THUMB __attribute__((target("thumb")))
+#define XF_AUDIO_NOINLINE __attribute__((target("thumb"),noinline,noclone))
 #else
 #define XF_AUDIO_THUMB
+#define XF_AUDIO_NOINLINE
 #endif
 static inline XF_AUDIO_THUMB int xf_audio_account_ok(const xf_audio *s) {
     uint32_t active=s->writer-s->reader;
@@ -206,30 +208,41 @@ static inline XF_AUDIO_THUMB void xf_audio_advance(xf_audio *s) {
         }
     }
 }
-/* Late B never plays dry: hold within the fade window until B's first block is ready. */
-static inline XF_AUDIO_THUMB uint32_t xf_audio_ready(xf_audio *s, uint32_t wanted) {
+/* Late B never plays dry: hold within the fade window until B's first block is ready.
+ * commit=0 is a pure read-only availability probe (never mutates *s and never
+ * copies aligned(32) xf_audio onto the stack, avoiding GCC's 8-byte SP
+ * assumption overflowing saved callee registers on 4-byte-aligned OSOS stacks). */
+static XF_AUDIO_NOINLINE uint32_t xf_audio_probe(xf_audio *s, uint32_t wanted, int commit) {
     if(s->cancelled || s->paused || !wanted)return 0;
-    xf_audio_advance(s);
-    if(s->reader==s->writer)return 0;
-    xf_audio_source *a=xf_audio_current(s);
+    uint32_t reader=s->reader;
+    if(commit) {
+        xf_audio_advance(s);
+        reader=s->reader;
+    } else {
+        while(reader<s->writer && s->sources[reader&1u].consumed==s->sources[reader&1u].end)
+            reader++;
+    }
+    if(reader==s->writer)return 0;
+    xf_audio_source *a=&s->sources[reader&1u];
     if(!s->started) {
         /* Start with two DMA blocks. The full runway remains the producer limit. */
         if(a->published<2u*XF_AUDIO_BLOCK && !a->eof)return 0;
         /* If the whole first song fits, do not launch DMA with a short
          * runway. The producer can open B without reclaiming any of A. */
-        if(a->eligible && a->eof && (s->writer-s->reader<2u ||
-           s->sources[(s->reader+1u)&1u].published<XF_AUDIO_BLOCK))return 0;
-        s->started=1;
+        if(a->eligible && a->eof && (s->writer-reader<2u ||
+           s->sources[(reader+1u)&1u].published<XF_AUDIO_BLOCK))return 0;
+        if(commit)s->started=1;
     }
     if(a->consumed>=a->published)return 0;
     uint32_t n=a->published-a->consumed;
+    uint32_t fading=a->fading;
     if(a->eligible && !a->decided) {
         uint32_t start=a->end-a->fade_frames;
         if(a->consumed<start) {
             if(n>start-a->consumed)n=start-a->consumed;
         } else {
-            xf_audio_source *b=&s->sources[(s->reader+1u)&1u];
-            if(!a->eof || s->writer-s->reader!=2u || b->published<XF_AUDIO_BLOCK) {
+            const xf_audio_source *b=&s->sources[(reader+1u)&1u];
+            if(!a->eof || s->writer-reader!=2u || b->published<XF_AUDIO_BLOCK) {
                 /* Pin A. Only replay a finite, published slice, even before B
                  * exists. No slot reservation after the budget runs out. */
                 uint32_t left=XF_HOLD_MAX-a->held;
@@ -237,23 +250,25 @@ static inline XF_AUDIO_THUMB uint32_t xf_audio_ready(xf_audio *s, uint32_t wante
                 n-=a->held;
                 if(n>left)n=left;
             } else {
-                a->decided=1;
-                a->fading=b->rate==a->rate;
+                fading=b->rate==a->rate;
+                if(commit){a->decided=1;a->fading=fading;}
             }
         }
     }
-    if(a->fading) {
-        xf_audio_source *b=&s->sources[(s->reader+1u)&1u];
+    if(fading) {
+        const xf_audio_source *b=&s->sources[(reader+1u)&1u];
         if(b->consumed>=b->published)return 0;
         if(n>b->published-b->consumed)n=b->published-b->consumed;
     }
     if(n>wanted)n=wanted;
     return n;
 }
+static inline XF_AUDIO_THUMB uint32_t xf_audio_ready(xf_audio *s, uint32_t wanted) {
+    return xf_audio_probe(s,wanted,1);
+}
 /* Credit probe must not decide a late join before a DMA slot is available. */
 static inline XF_AUDIO_THUMB uint32_t xf_audio_available(const xf_audio *s,uint32_t wanted) {
-    xf_audio copy=*s;
-    return xf_audio_ready(&copy,wanted);
+    return xf_audio_probe((xf_audio *)s,wanted,0);
 }
 static inline uint32_t xf_audio_render(xf_audio *s, const int16_t *arena,
                                       int16_t *out, uint32_t wanted) {

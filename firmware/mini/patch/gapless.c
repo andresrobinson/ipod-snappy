@@ -711,6 +711,9 @@ static uint16_t aart_intern(const uint8_t *buf, uint32_t byte_len, uint32_t h) {
     return g_aart_cnt;
 }
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static uint16_t aart_lookup_tr(const uint8_t *tr) {
     if (tr == (const uint8_t *)0 || g_lt == (loud_tables_t *)0) return 0u;
     uint32_t tid = *(const uint32_t *)(tr + 0xe0u);
@@ -1967,6 +1970,9 @@ static void __attribute__((target("thumb"),noinline)) host_refresh_overlay(void)
 }
 #endif
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static void dev_ctl_refresh_ui_state(void) {
     uint8_t *mgr = STOCK_GET_ROOT_WIN();
     uint32_t screen_id = 0u;
@@ -2766,6 +2772,9 @@ static const uint32_t k_np_3line_children[] = {
 #define STAR_X0 124u
 #define STAR_Y0 22u
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static void draw_top_right_star(int liked) {
     uint8_t *fb = MINI_LCD_FB;
     for (uint32_t dy = 0; dy < 9u; dy++) {
@@ -3098,6 +3107,9 @@ static uint32_t radio_xorshift32(uint32_t *st) {
     return x;
 }
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static int radio_utf16_has_kw(const uint16_t *s, uint32_t len, const char *kw) {
     uint32_t klen = 0u;
     while (kw[klen] != '\0') klen++;
@@ -4203,6 +4215,9 @@ const void *hook_get_resource(void *res, uint32_t tag, uint32_t id) {
 }
 
 #if defined(PATCH_COMPILATIONS) || defined(PATCH_LIKED) || defined(PATCH_SHUFFLELIKED) || defined(PATCH_HOLDSELECT)
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb"),noinline))
+#endif
 static void invalidate_browse_caches(uint8_t *db, int all) {
     if (db != (uint8_t *)0) {
         STOCK_FREE_ALBUMS(db);

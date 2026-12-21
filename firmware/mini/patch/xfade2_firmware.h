@@ -343,7 +343,7 @@ static int xf2_buffer_gained(uint8_t *pcm) {
     return xf_audio_take_mark(&g_xf2_gained,(uintptr_t)pcm);
 }
 extern volatile uint8_t g_xfade_next_ok;
-static void xf2_track(void *player,uint8_t *ctrl) {
+static void __attribute__((target("thumb"),noinline)) xf2_track(void *player,uint8_t *ctrl) {
     uint32_t irq=xf2_irq();
     /* The controller can refresh Sound Check on the same song during
      * a scrub. The live-view hook stores the new id after this call. */
@@ -450,7 +450,8 @@ static void __attribute__((target("thumb"),noinline)) xf2_signal(uint8_t *q) {
 }
 static void __attribute__((target("thumb"),noinline)) xf2_signal_ready(uint8_t *q) {
     uint32_t irq=xf2_irq();
-    int pool_ok=!g_xf2_pool_wait || XF2_DMA_DIAG[0]!=XF2_DMA_DIAG[3];
+    int pool_ok=!g_xf2_pool_wait || XF2_DMA_DIAG[0]!=XF2_DMA_DIAG[3] ||
+        (PP5020_USEC_TIMER-XF2_DMA_DIAG[4])>=50000u;
     int wake=g_xf2_active && !g_xf2_busy && pool_ok &&
         (g_xf2_sleeping || *(volatile uint32_t *)(q+0x1fc0u)!=0u) &&
         xf_audio_available(&XF2_A,XF_AUDIO_BLOCK)!=0;
@@ -498,16 +499,20 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_acquire(uint8_t *q,uint
         if(g_xf2_busy){g_xf2_busy=0;return 0;}
         ((fn_pcmq_acquire_t)0x20c88u)(q,out);return 1;
     }
+    uint32_t retire_before=XF2_DMA_DIAG[0];
     uint8_t *slot=0;
     IRAM_PCMQ_ACQUIRE(q,&slot);
     if(!slot) {
-        /* All DMA pool slots are full. Drop ownership and sleep on the stock
-         * mailbox instead of spin-halting CPU in IRAM_YIELD(); xf2_signal_ready
-         * wakes us once XF2_DMA_DIAG[0] advances on a DMA retire. */
+        /* Only wait for a DMA retire in steady state when DMA is running
+         * (started && !paused). Before the first prime/commit, after seek
+         * reset, or while paused, never wait on a DMA retire. */
+        uint8_t *eng=*(uint8_t **)(q+0x5cu);
+        int dma_live=eng && *(uint32_t *)(eng+0x1940u) && !*(uint32_t *)(eng+0x28u);
         g_xf2_busy=0;
-        g_xf2_pool_wait=1;
+        g_xf2_pool_wait=dma_live?1u:0u;
         g_xf2_sleeping=1;
-        XF2_DMA_DIAG[3]=XF2_DMA_DIAG[0];
+        XF2_DMA_DIAG[3]=retire_before;
+        XF2_DMA_DIAG[4]=PP5020_USEC_TIMER;
         g_xf2_prod_diag.worker_acquire_fail++;
         if(PP5020_USEC_TIMER-g_xf2_worker_at>=2000000u)xf2_abort_wait(XF_POOL);
         return 0;
