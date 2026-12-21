@@ -906,6 +906,56 @@ def song_prime_and_recovery():
         put(sym['g_xf2_ui_at'], t_i)
         call(0x1582e8, 0x1582ec)
     assert read(0x4001ff34) == 0, 'legitimate worker sleep falsely tripped XF_WORKER'
+
+    saved = [(a, bytes(cpu.mem_read(a, b - a + 1))) for a, b, _ in cpu.mem_regions()]
+    regs = cpu.context_save()
+    # Check 1b: 584f7197 device run. A paused COP decoder parks in its idle
+    # yield, so neither heartbeat moves until resume, however long that takes.
+    # The worker may have parked outside its timed sleep.
+    put(sym['g_xf2_sleeping'], 0)
+    cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+    paused_from = t_i
+    put(engine + 0x1310, 1)  # command mailbox empty
+    put(sym['g_xf2_decode_at'], paused_from)
+    put(sym['g_xf2_worker_at'], paused_from)
+
+    def idle_ticks(first, count, state):
+        cpu.mem_write(engine + 0x2994, bytes([state]))
+        for i in range(first, first + count):
+            put(timer, paused_from + i * 50000)
+            put(sym['g_xf2_ui_at'], paused_from + i * 50000)
+            put(sym['g_audio_since'], 0)
+            call(0x1582e8, 0x1582ec)
+            if read(0x4001ff34):
+                return i - first + 1
+        return 0
+
+    assert not idle_ticks(1, 200, 1), 'pause falsely tripped the watchdog'
+    # The 25 s device pause expired as XF_POOL: paused with every slot full.
+    put(sym['g_xf2_pool_wait'], 1)
+    # 6de9e370 rebooted 3 s into a pause that parked before its poll returned.
+    put(sym['g_xf2_polling'], 1)
+    assert not idle_ticks(201, 200, 1), 'pause with a full pool tripped the watchdog'
+    put(sym['g_xf2_pool_wait'], 0)
+    put(sym['g_xf2_polling'], 0)
+    # Resume grants the parked tasks time to wake, but not an unlimited pass.
+    assert not idle_ticks(401, 30, 0), 'watchdog tripped before the decoder could wake'
+    # A paused decoder that never reads its next command is a hang.
+    put(sym['g_xf2_decode_at'], paused_from + 430 * 50000)
+    put(sym['g_xf2_worker_at'], paused_from + 430 * 50000)
+    put(engine + 0x1310, 0)
+    cpu.mem_write(engine + 0x2994, b'\x01')
+    for i in range(431, 491):
+        put(timer, paused_from + i * 50000)
+        put(sym['g_xf2_ui_at'], paused_from + i * 50000)
+        put(sym['g_xf2_worker_at'], paused_from + i * 50000)
+        call(0x1582e8, 0xf74 if i == 490 else 0x1582ec)
+    assert read(0x4001ff34) == 0x5846e003, hex(read(0x4001ff34))
+    print('PASS 20 s pause with a parked decoder; an unread command still trips')
+    for a, data in saved:
+        cpu.mem_write(a, data)
+    cpu.context_restore(regs)
+    cpu.ctl_flush_tb()
     cpu.mem_write(engine + 0x2994, b'\x00')
     put(sym['g_audio_engine'], 0)
     put(sym['g_xf2_active'], 0)
@@ -1045,6 +1095,7 @@ def song_prime_and_recovery():
 
     # Check 3: A woken/busy worker (g_xf2_sleeping=0) that genuinely hangs still
     # trips XF_WORKER (cause 2) -> REBT at 3 s.
+    put(sym['g_xf2_busy'], 1)  # holds a slot; an idle paused worker is legitimate
     put(sym['g_xf2_sleeping'], 0)
     put(sym['g_xf2_pool_wait'], 0)
     put(sym['g_xf2_worker_at'], now_us)
@@ -7252,18 +7303,25 @@ def repo057_usb_priority_and_wait_loop_check():
         assert cores['decode'] == cores['worker'] == cores['usb'] == 'cpu', cores
 
         # Trigger XF_USB (4) REBT with spin_loop_id=1 and verify 10-word detail crumb
-        put(sym['g_xf2_ui_at'], st['now'] + 1_000_000)
+        # A stuck reply must not reboot a healthy player before 12 s.
         send_at = read(sym['g_xf2_usb_send_at'])
         assert send_at, 'XF2D never stamped its send'
-        put(sym['g_xf2_usb_busy'], 1)
-        put(sym['g_xf2_usb_at'], st['now'])
-        put(0x60005010, st['now'] + 3_100_000)
-        put(sym['g_xf2_tick'], st['now'])
-        st['rebt'] = 0
-        cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
-        cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
-        cpu.reg_write(UC_ARM_REG_LR, stop)
-        cpu.emu_start(sym['xf2_supervise'] | 1, stop, count=40000)
+        for wait in (3_100_000, 11_900_000, 12_100_000):
+            later = st['now'] + wait
+            for name in ('g_xf2_decode_at', 'g_xf2_worker_at'):
+                put(sym[name], later)
+            put(sym['g_xf2_ui_at'], later - 2_100_000)
+            put(sym['g_audio_since'], 0)
+            put(sym['g_xf2_usb_busy'], 1)
+            put(sym['g_xf2_usb_at'], st['now'])
+            put(0x60005010, later)
+            put(sym['g_xf2_tick'], st['now'])
+            st['rebt'] = 0
+            cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+            cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
+            cpu.reg_write(UC_ARM_REG_LR, stop)
+            cpu.emu_start(sym['xf2_supervise'] | 1, stop, count=40000)
+            assert wait > 12_000_000 or not st['rebt'], f'{wait} us USB stall tripped {st["rebt"]:#x}'
         assert (st['rebt'] & 0xff) == 4, f'expected XF_USB (4) REBT, got {st["rebt"]:#x}'
         words = tuple(read(0x4001ff38 + 4 * i) for i in range(10))
         det = arm_mod.decode_fault_detail(words)

@@ -1,6 +1,15 @@
 /* CPU IRQ supervisor. Use only boot-cleared state, never retained crumbs.
  * Progress on one task must not extend the deadline of another. */
+#define XF2_USB_STALL_US 12000000u
+#ifdef XF2_FREEZE_DIAG
+#define XF2_STALL_US 20000000u
+#define XF2_AUDIO_STALL_US 18000000u
+#define XF2_UR_BURST 4000u
+#else
 #define XF2_STALL_US 3000000u
+#define XF2_AUDIO_STALL_US 1500001u
+#define XF2_UR_BURST 40u
+#endif
 /* A stamp can be written after "now" was sampled. An unsigned age would wrap
  * to ~71 minutes and trip on a healthy task, so compare it as signed. */
 #define XF2_AGED(now,at,limit) ((int32_t)((now)-(at))>=(int32_t)(limit))
@@ -31,6 +40,8 @@ enum xf2_decline {
 };
 static volatile uint8_t g_xf2_track_owner, g_xf2_decline_reason;
 static volatile uint32_t g_xf2_ui_at, g_xf2_worker_at, g_xf2_decode_at;
+/* Last supervisor tick that saw an idle pause. CPU only. */
+static uint32_t g_xf2_paused_at;
 static volatile uint32_t g_xf2_usb_at, g_xf2_usb_progress_at, g_xf2_usb_send_at;
 /* Disjoint 32-byte cache lines for busy/sleeping/polling/pool_wait so PP5020's
  * non-coherent dual-core caches (where 0x10000000 SDRAM is still cached) never
@@ -190,6 +201,9 @@ __attribute__((naked)) void hook_xf2_irq(void) {
         "push {r0-r3,ip,lr}\nbl xf2_supervise\npop {r0-r3,ip,lr}\nmov sp,r0\n"
         "1: pop {r0,r1}\nsub lr,lr,#4\nldr pc,=0x1582ec\n.ltorg\n");
 }
+static void __attribute__((target("thumb"),noinline)) xf2_expire(uint32_t now,uint32_t at,uint32_t cause) {
+    if(XF2_AGED(now,at,XF2_STALL_US))xf2_trip(cause);
+}
 void __attribute__((target("thumb"))) xf2_supervise(void) {
     uint32_t now=PP5020_USEC_TIMER;
     if(now-g_xf2_tick<50000u)return;
@@ -199,26 +213,36 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
     uint32_t publish=XF_PUBLISH_SINCE;
     if(publish && XF2_AGED(PP5020_USEC_TIMER,publish & ~1u,1000000u))xf2_trip(XF_COP_PUBLISH);
     uint32_t cop=XF_COP_SINCE;
-    if(cop && XF2_AGED(PP5020_USEC_TIMER,cop & ~1u,XF2_STALL_US))xf2_trip(XF_COP_YIELD);
-    if(g_xf2_disarming && XF2_AGED(now,g_xf2_disarm_since,XF2_STALL_US))xf2_trip(XF_DETACH | (2u << 8));
-    if(g_xf2_opening && XF2_AGED(now,g_xf2_open_at,XF2_STALL_US))xf2_trip(XF_OPEN);
+    if(cop)xf2_expire(PP5020_USEC_TIMER,cop & ~1u,XF_COP_YIELD);
+    if(g_xf2_disarming)xf2_expire(now,g_xf2_disarm_since,XF_DETACH | (2u << 8));
+    if(g_xf2_opening)xf2_expire(now,g_xf2_open_at,XF_OPEN);
     if(g_xf2_usb_busy) {
         if(!XF_USB_POWER)g_xf2_usb_busy=0;
-        else if(XF2_AGED(now,g_xf2_usb_at,XF2_STALL_US+1u))xf2_trip(XF_USB);
+        /* A stuck reply does not stop playback. 584f7197 played through a
+         * 5.7 s stall that the host's own 5 s timeout and reset cleared. */
+        else if(XF2_AGED(now,g_xf2_usb_at,XF2_USB_STALL_US))xf2_trip(XF_USB);
     }
     xf2_audio_watch(now);
     if(g_xf2_active && !g_xf2_disarming)xf2_check_account(1u);
+    /* A paused player raises no DMA interrupt, so the COP decoder sleeps until
+     * resume and cannot refresh its heartbeat, sometimes before the pause poll
+     * has returned. That is idle, not stuck, while its mailbox (engine+0x1310)
+     * stays empty. An unread command or a pinned reservation still expires,
+     * and resume gets a full limit to make progress. */
+    volatile uint8_t *e=g_audio_engine;
+    if(e && e[0x2994]==1u && *(volatile uint32_t *)(e+0x1310u) && !g_xf2_busy)g_xf2_paused_at=now;
     if(g_xf2_stock_loop) {
-        uint8_t state=g_xf2_stock_loop[0x2994];
-        if(state==1 || state==2)g_xf2_worker_at=now;
-        else if(XF2_AGED(now,g_xf2_worker_at,XF2_STALL_US))xf2_trip(XF_WORKER | (1u << 8));
+        if((uint8_t)(g_xf2_stock_loop[0x2994]-1u)<2u)g_xf2_worker_at=now;
+        else xf2_expire(now,g_xf2_worker_at,XF_WORKER | (1u << 8));
     }
     if(g_xf2_active && !g_xf2_busy && g_xf2_sleeping && !g_xf2_pool_wait)
         g_xf2_worker_at=now;
-    if((g_xf2_active || g_xf2_busy) && XF2_AGED(now,g_xf2_worker_at,XF2_STALL_US))
-        xf2_trip(g_xf2_pool_wait ? (XF_POOL | (2u << 8)) : (XF_WORKER | (2u << 8)));
-    if(g_xf2_producing && XF2_AGED(now,g_xf2_decode_at,XF2_STALL_US))xf2_trip(XF_DECODER);
-    if(XF2_AGED(now,g_xf2_ui_at,XF2_STALL_US))xf2_trip(XF_UI);
+    if(now-g_xf2_paused_at>=XF2_STALL_US) { /* unsigned: safe if never paused */
+        if(g_xf2_active | g_xf2_busy)
+            xf2_expire(now,g_xf2_worker_at,g_xf2_pool_wait ? (XF_POOL | (2u << 8)) : (XF_WORKER | (2u << 8)));
+        if(g_xf2_producing)xf2_expire(now,g_xf2_decode_at,XF_DECODER);
+    }
+    xf2_expire(now,g_xf2_ui_at,XF_UI);
 }
 
 /* Replace only the busy poll in stock 642b8. Preserve the original idle

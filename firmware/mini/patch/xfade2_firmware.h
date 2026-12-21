@@ -251,7 +251,7 @@ static void xf2_audio_watch(uint32_t now) {
         if(!g_audio_ur_since || XF2_AGED(now,g_audio_ur_since & ~1u,1500000u)) {
             g_audio_ur_base=ur;
             g_audio_ur_since=now|1u;
-        } else if((uint32_t)(ur-g_audio_ur_base)>40u) {
+        } else if((uint32_t)(ur-g_audio_ur_base)>XF2_UR_BURST) {
             ur_trip=1;
         }
     } else {
@@ -262,7 +262,7 @@ static void xf2_audio_watch(uint32_t now) {
         track=tid;
         g_audio_since=now|1u;
     }
-    if(ur_trip || XF2_AGED(now,g_audio_since & ~1u,1500001u)) {
+    if(ur_trip || XF2_AGED(now,g_audio_since & ~1u,XF2_AUDIO_STALL_US)) {
         /* An IRQ cannot quiesce a pinned writer or replay the decoder. */
         uint32_t stage = xf2_stage_now();
         uint32_t dstart = *(volatile uint32_t *)(e + 0x1940u);
@@ -1279,8 +1279,13 @@ handback:
 }
 static int __attribute__((target("thumb"))) xf2_usb_range(uint32_t addr,uint32_t len) {
     XF2_T.underruns=XF2_COP[4];
+#ifdef XF2_FREEZE_DIAG
+    (void)addr;(void)len;
+    return 1; /* Lab image only: the host copies RAM out of a hung player. */
+#else
     uint32_t base=(uint32_t)&g_xf2_telem|0x10000000u;
     return addr>=base && len<=sizeof(g_xf2_telem) && addr-base<=sizeof(g_xf2_telem)-len;
+#endif
 }
 static int __attribute__((target("thumb"),noinline)) xf2_fallback_drain(uint8_t *engine,uint32_t *codec,const gapless_entry_t *entry,uint32_t packet) {
     int native=xf2_native_ok(engine,codec,entry,packet);

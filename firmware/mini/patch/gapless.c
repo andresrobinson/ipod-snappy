@@ -672,11 +672,15 @@ static uint16_t g_loud_pending_aart_id;
 static uint16_t g_aart_cnt;
 static uint16_t g_aart_used_chars;
 
+#ifdef PATCH_XFADE2 /* same code; the test image has no room for copies */
+#define aart_fold_ci snappy_fold_u16_ci
+#else
 static inline uint16_t aart_fold_ci(uint16_t c) {
     if (c >= (uint16_t)'A' && c <= (uint16_t)'Z') return (uint16_t)(c + 32u);
     if (c >= 0x00C0u && c <= 0x00DEu && c != 0x00D7u) return (uint16_t)(c + 32u);
     return c;
 }
+#endif
 
 static uint16_t aart_intern(const uint8_t *buf, uint32_t byte_len, uint32_t h) {
     if (buf == (const uint8_t *)0 || byte_len < 2u || h == 0u) return 0u;
@@ -4690,11 +4694,15 @@ uint32_t hook_run_tcmd(uint32_t cmd, void *args) {
     return STOCK_RUN_TCMD(cmd, args);
 }
 
+#ifdef PATCH_XFADE2 /* same code; the test image has no room for copies */
+#define fold_u16_ci snappy_fold_u16_ci
+#else
 static inline uint16_t fold_u16_ci(uint16_t c) {
     if (c >= (uint16_t)'A' && c <= (uint16_t)'Z') return (uint16_t)(c + 32u);
     if (c >= 0x00C0u && c <= 0x00DEu && c != 0x00D7u) return (uint16_t)(c + 32u);
     return c;
 }
+#endif
 
 /* Unified Snappy collation (matches iPod Video & Classic):
  * - Case-insensitive; Latin-1 (0xC0..0xFF) & Latin Extended-A (0x100..0x17F) fold to base letter (Ö -> o).
