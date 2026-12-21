@@ -32,6 +32,7 @@
 
 ## Mini 0.5.2
 
+- Fix `F7 42 XF2D` stale/zero-magic reads by calling `STOCK_CACHE_FLUSH` before `STOCK_USB_BOT_SEND`, extend `XF2D` to v3 (400-byte struct) with monotonic `seq`, `copied_at`, live `q_mbox_empty`, and worker/signal counters (`worker_ready_cnt`, `worker_sleep_cnt`, `worker_acquire_fail`, `signal_fail_cnt`), flush `XF2_WATCH_LIVE`/`XF2_COP[0]` in `xf2_watch_start`/`xf2_watch_stop`/`xf2_decode` so COP cannot clobber the watchdog gate, and make `mini_xf2_diag.py --watch` retry/skip bad reads and flag stale `seq` values.
 - Extend `F7 42 XF2D` to v2 (372-byte struct) with open-path sub-step markers (`open_step`, `open_step_at`, `open_step_mask` across steps 1–7 from `xf2_track` through `hook_decode_loop`) and capture `g_xf2_open_engine` in `xf2_before_setup` so live engine/PCMQ state is visible during track open; move XF2-only `xf2_boot`, `xf2_host_try_arm` and `xf2_worker_acquire` to Thumb (96 bytes `.text` headroom).
 - Add read-only `F7 42 XF2D` diagnostic snapshot (360-byte v1 binary struct with PCM queue, DMA, engine, producer/decoder, watchdog, COP, and 16-entry stage-transition ring) and `tools/mini/mini_xf2_diag.py` (`--watch N` JSONL sampler) to the experimental XF2 build.
 - Gate `xf2_signal_ready` on `g_xf2_sleeping && xf_audio_available() != 0` so post-prime publication gaps do not spuriously wake the sleeping worker, and refresh `g_xf2_worker_at` in `xf2_supervise` during legitimate mailbox sleep (`!g_xf2_busy && g_xf2_sleeping`) so waiting on the producer does not falsely trip `XF_WORKER`.

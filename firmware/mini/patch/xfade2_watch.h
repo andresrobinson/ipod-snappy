@@ -57,6 +57,7 @@ static void xf2_watch_stop(void) {
     g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
     XF_XHNG=0;
     XF_TIMER_SAMPLE=0;
+    STOCK_CACHE_FLUSH();
 }
 static int __attribute__((target("thumb"),noinline)) xf2_watch_start(void) {
     /* TIMER2 is a tone one-shot. Require recent independent TIMER1
@@ -71,6 +72,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_watch_start(void) {
     g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
     g_xf2_tick=g_xf2_ui_at=now;
     XF2_WATCH_LIVE=1;
+    STOCK_CACHE_FLUSH();
     return 1;
 }
 

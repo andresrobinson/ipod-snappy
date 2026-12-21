@@ -758,13 +758,13 @@ On `0c168488`, `xf2_fallback_drain` returned `0` whenever `xf2_on()` was true an
 
 ### Read-only diagnostic snapshot · XF2D
 
-To capture on-device ground truth during stalls without altering playback or watchdog state, the XF2 build adds a read-only vendor read `F7 42 XF2D` returning a fixed 372-byte (93 × `uint32_t`, little-endian) version-tagged binary struct (`version = 2`). `xf2_diag_snapshot` takes no locks, performs no mutations besides copying live fields into its uncached static reply buffer, and is safe to call at any time including while armed or stalled. During track open (`0x10CC4C..0x10D39C`), `xf2_before_setup` records `g_xf2_open_engine` so `XF2D` reports live engine/PCMQ fields before `hook_decode_loop`, and `xf2_open_mark` stamps open sub-steps `1..7` (`1` `xf2_track`, `2` `hook_mfil_queue`, `3` `xf2_before_setup`, `4` `hook_set_vol`, `5` `hook_dma_reset`, `6` `hook_pcmq_reinit`, `7` `hook_decode_loop`).
+To capture on-device ground truth during stalls without altering playback or watchdog state, the XF2 build adds a read-only vendor read `F7 42 XF2D` returning a fixed 400-byte (100 × `uint32_t`, little-endian) version-tagged binary struct (`version = 3`). `xf2_diag_snapshot` takes no locks, writes a fresh snapshot with a monotonically increasing `seq` and end-of-copy `copied_at` timestamp, and `F7 42 XF2D` flushes the CPU cache (`STOCK_CACHE_FLUSH`) before `STOCK_USB_BOT_SEND` so USB DMA never reads stale or zero-magic cache lines. `xf2_watch_start`, `xf2_watch_stop`, and `XF2_COP[0]` publication also call `STOCK_CACHE_FLUSH` so COP cache writebacks on `xf2_watch_line` cannot overwrite `XF2_WATCH_LIVE`. During track open (`0x10CC4C..0x10D39C`), `xf2_before_setup` records `g_xf2_open_engine` so `XF2D` reports live engine/PCMQ fields before `hook_decode_loop`, and `xf2_open_mark` stamps open sub-steps `1..7` (`1` `xf2_track`, `2` `hook_mfil_queue`, `3` `xf2_before_setup`, `4` `hook_set_vol`, `5` `hook_dma_reset`, `6` `hook_pcmq_reinit`, `7` `hook_decode_loop`).
 
 | Word(s) | Field | Source / meaning |
 |---|---|---|
 | `0` | `magic` | `0x58463244` (`"XF2D"`) |
-| `1` | `version` | `2` |
-| `2` | `size` | `372` (struct size in bytes) |
+| `1` | `version` | `3` |
+| `2` | `size` | `400` (struct size in bytes) |
 | `3` | `now_us` | Current `PP5020_USEC_TIMER` (µs) |
 | `4` | `xf_writer` | `g_xf2.writer` (XF2 arena source writer index) |
 | `5` | `xf_reader` | `g_xf2.reader` (XF2 arena source reader index) |
@@ -824,8 +824,15 @@ To capture on-device ground truth during stalls without altering playback or wat
 | `90` | `open_step` | Current open-path sub-step (`1..7`: `xf2_track`, `hook_mfil_queue`, `xf2_before_setup`, `hook_set_vol`, `hook_dma_reset`, `hook_pcmq_reinit`, `hook_decode_loop`) |
 | `91` | `open_step_at` | `PP5020_USEC_TIMER` timestamp when `open_step` was recorded (µs) |
 | `92` | `open_step_mask` | Bitmask of open sub-steps reached since step `1` (`1 << step`) |
+| `93` | `seq` | Monotonically increasing snapshot sequence number (`++g_xf2_diag_seq`) |
+| `94` | `copied_at` | `PP5020_USEC_TIMER` at end of snapshot copy, right before `STOCK_CACHE_FLUSH` (µs) |
+| `95` | `q_mbox_empty` | Live TPCMQUEUE mailbox empty flag `*(q + 0x1fc0)` (`0` = pending, `!= 0` = empty, `0xffffffff` if null) |
+| `96` | `worker_ready_cnt` | Monotonic count of `xf2_worker_ready` entries while armed and active |
+| `97` | `worker_sleep_cnt` | Monotonic count of `xf2_worker_ready` returns with `n == 0` (`g_xf2_sleeping = 1`) |
+| `98` | `worker_acquire_fail` | Monotonic count of `xf2_worker_acquire` `!slot` pool-backpressure returns |
+| `99` | `signal_fail_cnt` | Monotonic count of `xf2_signal` failed mailbox posts (`0x111f48` returned 0) |
 
-Use `python3 tools/mini/mini_xf2_diag.py` for a single decoded JSON snapshot, or `python3 tools/mini/mini_xf2_diag.py --watch N` to sample `N` times every 100 ms into JSONL.
+Use `python3 tools/mini/mini_xf2_diag.py` for a single decoded JSON snapshot, or `python3 tools/mini/mini_xf2_diag.py --watch N` to sample `N` times every 100 ms into JSONL (retrying/skipping bad or empty reads with stderr logging and flagging `"stale": true` if `seq` fails to increase).
 
 ### Offline verification and limits
 
@@ -835,7 +842,7 @@ python3 tools/mini/mini_xf2_hang_test.py --check-image build/mini/xf2/image.img
 python3 tests/mini/check_xf2_reset.py
 ```
 
-The previously device-tested candidate `200dfc8a` stayed at `opening=1` / stage 1 with 0 bytes read for 0.86 s+ before self-resetting (`prev_boot_fault = 3`, `XF_DECODER`). The new XF2D v2 diagnostic candidate SHA-256 is `755235ef4f0313c87fc852fa3cb4c3c952ea7423e5b81ac102fb5ed8d21d4904`. Filter, GetResource, `browse_get_str`, `mhod_skip`, `lcd_blit`, `xf2_boot`, `xf2_host_try_arm` and `xf2_worker_acquire` use Thumb bodies to fit the fixed slot. The stock GetResource return goes through an ARM bridge, and `xf2_fault_slot` keeps its stock `0x000944` call in ARM so Thumb callers return via `bx lr`. The payload ends at `0x34C7A0`, leaving 96 bytes. Both published images are unchanged.
+The previously device-tested candidate `755235ef` completed track open (~1.01 s) and 6 worker commits (105 ms) before stopping with 167 decoded frames, 40 DMA underruns, and a stale XF2D / unflushed `XF2_WATCH_LIVE` line. The new XF2D v3 diagnostic candidate SHA-256 is `bc1f93846bc3f00955de26d7b2f315faee9973ead335283510e2f2fbd1890168`. Filter, GetResource, `browse_get_str`, `mhod_skip`, `lcd_blit`, `ui_hold_event`, `xf2_boot`, `xf2_host_try_arm` and `xf2_worker_acquire` use Thumb bodies to fit the fixed slot. The stock GetResource return goes through an ARM bridge, and `xf2_fault_slot` keeps its stock `0x000944` call in ARM so Thumb callers return via `bx lr`. The payload ends at `0x34C780`, leaving 128 bytes. Both published images are unchanged.
 
 The Unicorn 2.1 check executes both reset paths, scatter loading at `0x01FF64`, the event clear, boot hook and XF2S (including causes 24 and 25, `CLRF`, and a crash without a cause reading `0`). It checks timer wrap, controls, live task timestamps, first-track start with real stock code, non-native track fallback, unused `XHNG` clearing on track change and disarm, the 3-second runaway-skip guard, armed CPU/COP abort capture (`0x19`), stage-independent `0x17` audio-stall trips (`+0x1940 == 0`, `+0x28 == 1`, `g_xf2_polling == 1`, `cur_engine` fallback), immediate `DSAR` while stalled returning control to stock with no reboot, `xf2_abort_wait` always tripping REBT with the exact cause recorded, `F7 42 XF2D` being read-only and callable during a stall, and (when local fixtures are present) 41-char path gain-key binding and 68 ms publication-gap sleep without busy-yield or `XF_GAP` disarm. Pass a build directory containing the previous ELF and images as the optional argument to reproduce 90 seconds without a trip. With the new image the same stage 7 freeze reaches REBT at 1.55 seconds. The model omits the external loader.
 

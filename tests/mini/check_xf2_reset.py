@@ -1027,10 +1027,14 @@ def diag_snapshot_readonly():
         return diag_mod.decode_diag(raw)
 
     # 1. Callable at idle (unarmed, engine == NULL)
+    put(0xf000f044, 0)
     idle = fetch_xf2d()
-    assert idle['magic'] == 'XF2D' and idle['version'] == 2 and idle['size'] == 372
+    assert idle['magic'] == 'XF2D' and idle['version'] == 3 and idle['size'] == 400
+    assert idle['seq'] == 1 and idle['copied_at'] == idle['now_us']
+    assert (read(0xf000f044) & 2) != 0, 'XF2D must call STOCK_CACHE_FLUSH before USB send'
     assert idle['eng_2994'] == 0xffffffff and idle['watch_live'] == 0 and idle['host_state'] == 0
     assert idle['open_step'] == 0 and idle['open_step_at'] == 0 and idle['open_step_mask'] == 0
+    assert idle['q_mbox_empty'] == 0xffffffff
 
     # 2. Arm and construct a stalled playback state (with busy=1, disarming=1, active=1)
     start = 0x2000000
@@ -1039,7 +1043,9 @@ def diag_snapshot_readonly():
     put(0x6000402c, 0)
     put(0x60005000, 0x80000000)
     put(watch + 8, start | 1)
+    put(0xf000f044, 0)
     call(sym['xf2_watch_start'] | 1, stop)
+    assert (read(0xf000f044) & 2) != 0, 'xf2_watch_start must flush XF2_WATCH_LIVE'
     cpu.mem_write(host, b'\x02')
 
     engine = 0x520000
@@ -1047,7 +1053,7 @@ def diag_snapshot_readonly():
     pool = 0x534000
     slots = 0x538000
     cpu.mem_write(engine, bytes(0xa000))
-    cpu.mem_write(queue, bytes(0x200))
+    cpu.mem_write(queue, bytes(0x2000))
     cpu.mem_write(pool, bytes(0x100))
     cpu.mem_write(slots, bytes(0x100))
     put(engine + 0x2e80, queue)
@@ -1058,6 +1064,7 @@ def diag_snapshot_readonly():
     put(engine + 0x1954, 3)
     put(engine + 0x90c8, 4096)
     put(queue + 0xe0, 0)
+    put(queue + 0x1fc0, 1)
     put(queue + 0x60, pool)
     put(pool + 0x1c, 4)
     put(pool + 0x2c, 4096)
@@ -1111,7 +1118,11 @@ def diag_snapshot_readonly():
     put(prod + 8, 167936)
     put(prod + 12, 41)
     put(prod + 16, 7)
-    cpu.mem_write(prod + 20, bytes([1, 0, 6, 0]))
+    put(prod + 20, 19)
+    put(prod + 24, 3)
+    put(prod + 28, 2)
+    put(prod + 32, 1)
+    cpu.mem_write(prod + 36, bytes([1, 0, 6, 0]))
 
     # Record stage transitions via xf2_play
     for idx, st in enumerate((1, 2, 3, 4, 5, 6)):
@@ -1161,6 +1172,14 @@ def diag_snapshot_readonly():
     assert [e['stage'] for e in snap['stage_ring']] == [1, 2, 3, 4, 5, 6]
     assert snap['open_step'] == 3 and snap['open_step_at'] == start + 60
     assert snap['open_step_mask'] == ((1 << 1) | (1 << 3))
+    assert snap['seq'] == 3 and snap['copied_at'] == start + 9000
+    assert snap['q_mbox_empty'] == 1
+    assert snap['worker_ready_cnt'] == 19 and snap['worker_sleep_cnt'] == 3
+    assert snap['worker_acquire_fail'] == 2 and snap['signal_fail_cnt'] == 1
+    # Consecutive read increments seq monotonically
+    put(timer, start + 9500)
+    snap2 = fetch_xf2d()
+    assert snap2['seq'] == 4 and snap2['copied_at'] == start + 9500
     print('PASS XF2D read-only diagnostic snapshot (idle + open + stalled, zero mutations)')
 
 

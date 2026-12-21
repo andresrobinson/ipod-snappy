@@ -2282,6 +2282,7 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
         if (cdb[2] == 'X' && cdb[3] == 'F' && cdb[4] == '2' && cdb[5] == 'D') {
             uint32_t len = 0;
             const void *buf = xf2_diag_snapshot(&len);
+            STOCK_CACHE_FLUSH();
             void *bot = *(void **)((uint8_t *)cmd_obj + 0x08u);
             uint32_t sent = STOCK_USB_BOT_SEND(bot, buf, len);
             *(uint32_t *)((uint8_t *)cmd_obj + 0x04u) += sent;
@@ -3429,7 +3430,15 @@ static void popup_snapshot_tr(const uint8_t *tr) {
 /* Patched into UI-thread 'kP&H' dispatch entry at 0x00168d8c (replaces 0x00091d70).
  * Runs directly on the UI thread when 'kP&H' is dequeued.
  */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) ui_hold_event_body(void *);
 void hook_ui_hold_event(void *ev) {
+    ui_hold_event_body(ev);
+}
+static void ui_hold_event_body(void *ev) {
+#else
+void hook_ui_hold_event(void *ev) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && ev != (void *)0) {
         const uint32_t *w = (const uint32_t *)ev;
         uint32_t keycode = (w[5] >> 16) & 0xffu;

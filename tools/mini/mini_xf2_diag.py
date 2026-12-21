@@ -14,8 +14,8 @@ import ipod_ctl as c  # noqa: E402
 
 SERIAL = c.MINI_SERIAL
 MAGIC = 0x58463244  # "XF2D"
-VERSION = 2
-DIAG_WORDS = 93
+VERSION = 3
+DIAG_WORDS = 100
 DIAG_SIZE = DIAG_WORDS * 4
 PLAY_TAG = 0x58465000
 FAULT_TAG = 0x5846E000
@@ -39,7 +39,7 @@ def vendor42(tag: bytes) -> bytes:
 
 
 def decode_diag(raw: bytes) -> dict:
-    """Decode a 372-byte F7 42 XF2D v2 snapshot into a structured dict."""
+    """Decode a 400-byte F7 42 XF2D v3 snapshot into a structured dict."""
     if len(raw) < DIAG_SIZE:
         raise RuntimeError(f"truncated XF2D snapshot ({len(raw)} bytes, expected {DIAG_SIZE})")
     w = struct.unpack_from(f"<{DIAG_WORDS}I", raw)
@@ -172,6 +172,14 @@ def decode_diag(raw: bytes) -> dict:
         "open_step": w[90],
         "open_step_at": w[91],
         "open_step_mask": w[92],
+        # Snapshot integrity & worker/mailbox deciding counters (v3)
+        "seq": w[93],
+        "copied_at": w[94],
+        "q_mbox_empty": w[95],
+        "worker_ready_cnt": w[96],
+        "worker_sleep_cnt": w[97],
+        "worker_acquire_fail": w[98],
+        "signal_fail_cnt": w[99],
     }
 
 
@@ -208,13 +216,29 @@ def main() -> int:
 
     if args.watch > 0:
         out_fp = open(args.out, "w", encoding="utf-8") if args.out else sys.stdout
+        prev_seq = 0
         try:
             for i in range(args.watch):
                 t0 = time.monotonic()
-                snap = read_diag(sg, timeout_ms=args.timeout_ms)
-                snap["host_t"] = t0
-                out_fp.write(json.dumps(snap, separators=(",", ":")) + "\n")
-                out_fp.flush()
+                try:
+                    snap = read_diag(sg, timeout_ms=args.timeout_ms)
+                except Exception as exc:
+                    sys.stderr.write(f"sample {i}: read error ({exc}); retrying\n")
+                    sys.stderr.flush()
+                else:
+                    seq = snap.get("seq", 0)
+                    stale = seq == 0 or seq <= prev_seq
+                    snap["stale"] = stale
+                    if stale:
+                        sys.stderr.write(
+                            f"sample {i}: STALE XF2D read (seq={seq}, prev_seq={prev_seq})\n"
+                        )
+                        sys.stderr.flush()
+                    else:
+                        prev_seq = seq
+                    snap["host_t"] = t0
+                    out_fp.write(json.dumps(snap, separators=(",", ":")) + "\n")
+                    out_fp.flush()
                 if i + 1 < args.watch:
                     rem = args.interval - (time.monotonic() - t0)
                     if rem > 0:
