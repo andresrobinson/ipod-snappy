@@ -38,7 +38,8 @@ def read_status(sg: str, *, timeout_ms=5000) -> dict:
         raise RuntimeError(f"bad magic 0x{magic:08x} (XFADE2 host-arm build?)")
     block_max, block_over20 = struct.unpack_from("<2I", raw, 8)
     cov = struct.unpack_from("<8I", raw, 16)
-    fault = (cov[7] >> 1) & 63 if cov[7] & 128 else 0
+    fault = (cov[7] >> 1) & 31 if cov[7] & 128 else 0
+    prev_boot_fault = fault if (cov[7] & 192) == 128 else 0
     return {
         "armed": flags & 1,
         "ui_menu_up": (flags >> 8) & 1,
@@ -63,12 +64,17 @@ def read_status(sg: str, *, timeout_ms=5000) -> dict:
         "last_arm_stage": 0 if fault else (cov[7] >> 4) & 7,
         "last_play_stage": 0 if fault else (cov[7] >> 1) & 7,
         "last_fault": fault,
+        "prev_boot_fault": prev_boot_fault,
     }
 
 
+def clear_fault(sg: str, *, timeout_ms=5000) -> None:
+    c.sg_exec(sg, vendor42(b"CLRF"), timeout_ms=timeout_ms)
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="XFADE2 USB host arm (F7 42 ARME / DSAR / XF2S)")
-    ap.add_argument("command", choices=["arm", "disarm", "status"])
+    ap = argparse.ArgumentParser(description="XFADE2 USB host arm (F7 42 ARME / DSAR / XF2S / CLRF)")
+    ap.add_argument("command", choices=["arm", "disarm", "status", "clear-fault"])
     ap.add_argument("--dev", default="auto", help="sg device or auto")
     args = ap.parse_args()
     sg = find_sg()
@@ -80,6 +86,9 @@ def main() -> int:
     elif args.command == "disarm":
         c.sg_exec(sg, vendor42(b"DSAR"))
         print("disarm requested (poll status until armed clears)")
+    elif args.command == "clear-fault":
+        clear_fault(sg)
+        print("fault cleared")
     else:
         print(read_status(sg))
     return 0

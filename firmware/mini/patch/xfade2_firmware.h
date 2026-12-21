@@ -304,6 +304,7 @@ static void xf2_track(void *player,uint8_t *ctrl) {
                 *xf2_fault_slot()=XF2_FAULT_TAG | XF_RUNAWAY_SKIP;
                 XF2_PLAY=XF2_FAULT_TAG | XF_RUNAWAY_SKIP;
                 g_xf2_adv_n=0;
+                g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
                 xf2_restore(irq);
                 xf2_host_scsi_disarm();
                 return;
@@ -787,6 +788,7 @@ static int xf2_fallback_drain(uint8_t *engine,uint32_t *codec,const gapless_entr
     int native=xf2_native_ok(engine,codec,entry,packet);
     int match=xf_decoder_format_match(g_xf2_history.rate,g_xf2_history.channels,
                                       *(uint32_t *)(engine+0x2e40u),engine[0x2e48u]);
+    if(!native)XF2_COP[0]=XF2_COP[3]=0;
     if(g_xf2_active && (!native || match==0)) {
         xf2_drain(engine);
         /* Setup kept the previous output pool alive. Restore the decoder's
@@ -872,6 +874,7 @@ void __attribute__((target("thumb"),noinline)) xf2_session_end(void) {
     g_audio_engine=0;
     g_xf2_opening=0;
     g_xf2_adv_n=0;
+    g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
     XF_XHNG=0;
     xf_close(&XF2_T.coverage,&g_xf2_history);
     xf2_restore(irq);

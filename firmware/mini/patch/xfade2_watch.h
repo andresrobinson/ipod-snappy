@@ -4,7 +4,7 @@
 enum xf2_fault {
     XF_UI=1, XF_WORKER, XF_DECODER, XF_USB, XF_CACHE, XF_GAP, XF_POOL,
     XF_FORMAT, XF_GAIN, XF_QUIESCE, XF_SOURCE, XF_FRAME, XF_TAIL, XF_DRAIN,
-    XF_FALLBACK, XF_FIFO, XF_DETACH, XF_COP_YIELD, XF_USB_FLUSH, XF_USB_PRIME, XF_OPEN, XF_COP_PUBLISH, XF_AUDIO_STALL, XF_RUNAWAY_SKIP
+    XF_FALLBACK, XF_FIFO, XF_DETACH, XF_COP_YIELD, XF_USB_FLUSH, XF_USB_PRIME, XF_OPEN, XF_COP_PUBLISH, XF_AUDIO_STALL, XF_RUNAWAY_SKIP, XF_ABORT
 };
 #define XF2_FAULT_TAG 0x5846e000u
 static volatile uint32_t g_xf2_open_at, g_xf2_opening;
@@ -51,6 +51,7 @@ static void xf2_watch_stop(void) {
     g_audio_engine=0;
     g_audio_since=0;
     g_xf2_adv_n=0;
+    g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
     XF_XHNG=0;
     XF_TIMER_SAMPLE=0;
 }
@@ -64,6 +65,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_watch_start(void) {
         return 0;
     XF_BOOT_FAULT=XF_PUBLISH_SINCE=XF_COP_SINCE=0;
     g_xf2_adv_n=0;
+    g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
     g_xf2_tick=g_xf2_ui_at=now;
     XF2_WATCH_LIVE=1;
     return 1;
@@ -71,12 +73,36 @@ static int __attribute__((target("thumb"),noinline)) xf2_watch_start(void) {
 
 __attribute__((noreturn,noinline)) void xf2_trip(unsigned cause) {
     xf2_host_irq_save();
-    *xf2_fault_slot() = XF2_FAULT_TAG | cause;
+    volatile uint32_t *slot = xf2_fault_slot();
+    if (*slot != (XF2_FAULT_TAG | XF_ABORT))
+        *slot = XF2_FAULT_TAG | cause;
     g_xf2_host_state = XF2_HOST_IDLE;
     /* Same chip detection and bounded IRAM reset sequence as F7 42 REBT.
      * Never restart the resident OSOS while the reset is pending. */
     STOCK_REBOOT();
     for (;;) {}
+}
+
+/* Record CPU/COP undefined-instruction, prefetch-abort or data-abort while
+ * armed, then chain to stock 0x3b1f8 (REBT on CPU, event+sleep on COP). */
+static void __attribute__((used,target("arm"),noinline)) xf2_record_abort(void) {
+    *xf2_fault_slot() = XF2_FAULT_TAG | XF_ABORT;
+    if ((*(volatile uint8_t *)0x60000000u) == 0x55u) {
+        g_xf2_host_state = XF2_HOST_IDLE;
+        XF2_WATCH_LIVE = 0;
+    }
+}
+__attribute__((naked)) void hook_xf2_abort(void) {
+    __asm__ volatile(
+        "ldr r2,=xf2_watch_line+0x10000000\n"
+        "ldr r2,[r2]\n"
+        "cmp r2,#0\n"
+        "ldreq pc,=0x3b1f8\n"
+        "push {r0,r1,lr}\n"
+        "bl xf2_record_abort\n"
+        "pop {r0,r1,lr}\n"
+        "ldr pc,=0x3b1f8\n"
+        ".ltorg\n");
 }
 
 /* Sample TIMER1 even before ARME. Chain every returning IRQ, including

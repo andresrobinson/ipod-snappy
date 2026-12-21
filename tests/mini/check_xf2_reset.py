@@ -292,8 +292,8 @@ for chip, slot in [(0x30, 0x40017f34), (0x32, 0x4001ff34)]:
     assert read(0x1038efe4) == 0x5846e003
     put(slot, 0x5846e0ff)
     reload_os(0)
-    assert read(slot) == 0x5846e0ff
-    for cause in (3, 1, 2, 4, 18, 22, 24):
+    assert read(slot) == 0
+    for cause in (3, 1, 2, 4, 18, 22, 24, 25):
         cpu.mem_write(host, b'\x02')
         if cause == 22:
             wedge()
@@ -421,18 +421,73 @@ def runaway_skip():
     call(sym['xf2_track'] | 1, stop, 0, ctrl)
     assert cpu.mem_read(host, 1)[0] == 0 and not read(watch) and not read(watch + 12)
     assert read(0x4001ff34) == 0x5846e018
-    # Live XF2S reports unarmed + cause 0x18 without reboot.
+    # Live XF2S reports unarmed + live cause 0x18 (bit 6 set) without reboot.
     cpu.mem_write(cmd, bytes(12) + b'\xf7BXF2S' + bytes(16))
     call(0xa7984, 0xddef0, 0, cmd)
     reply = cpu.reg_read(UC_ARM_REG_R1) & 0xfffffff
-    assert not (read(reply + 4) & 1) and (read(reply + 44) & 0xfe) == (0x80 | (24 << 1))
+    assert not (read(reply + 4) & 1) and (read(reply + 44) & 0xfe) == (0xc0 | (24 << 1))
     # Stock playback takes over cleanly after disarm.
     before = read(sentinel)
     call(0x10d39c, 0x10d3a0, engine, codec)
     assert read(sentinel) == before + 1
-    # Fault mailbox also survives REBT reload.
+    # Fault mailbox also survives REBT reload as a previous-boot cause (bit 6 clear).
     reload_os(24)
     print('PASS non-native fallback, XHNG clear on track change/disarm, and runaway-skip guard (0x18)')
+
+
+def abort_and_fault_hygiene():
+    """Verify boot mailbox clear, CLRF, and armed abort vector capture (0x19)."""
+    put(0x70000000, 0x32 << 16)
+    # 1. Stale/corrupt IRAM mailbox is cleared unconditionally at boot, so a
+    # subsequent crash without a cause reads 0, not an old value.
+    put(0x4001ff34, 0x5846e003)
+    reload_os(3)
+    assert read(0x4001ff34) == 0
+    # Explicit CLRF clears XF_BOOT_FAULT so XF2S reads 0 immediately.
+    cpu.mem_write(cmd, bytes(12) + b'\xf7BCLRF' + bytes(16))
+    call(0xa7984, 0xa7988, 0, cmd)
+    cpu.mem_write(cmd, bytes(12) + b'\xf7BXF2S' + bytes(16))
+    call(0xa7984, 0xddef0, 0, cmd)
+    reply = cpu.reg_read(UC_ARM_REG_R1) & 0xfffffff
+    assert (read(reply + 44) & 0xfe) == 0
+    # Unrecorded crash/reset after boot reads 0.
+    reload_os(0)
+    # Invalid/garbage mailbox word is also cleared at boot.
+    put(0x4001ff34, 0xdeadbeef)
+    reload_os(0)
+    assert read(0x4001ff34) == 0
+
+    # 2. Unarmed abort vectors (0x1b0, 0x1c8, 0x1e0) chain directly to 0x3b1f8
+    # without writing the fault mailbox.
+    put(0x60000000, 0x55)
+    for site, kind in [(0x1b0, 1), (0x1c8, 3), (0x1e0, 4)]:
+        call(site, 0x3b1f8, 0x500000, kind)
+        assert read(0x4001ff34) == 0
+
+    # 3. Armed CPU abort (Undef / Prefetch / Data) records 0x19, disarms CPU,
+    # and chains to 0x3b1f8.
+    for site, kind in [(0x1b0, 1), (0x1c8, 3), (0x1e0, 4)]:
+        put(watch, 1)
+        cpu.mem_write(host, b'\x02')
+        put(0x60000000, 0x55)
+        call(site, 0x3b1f8, 0x500000, kind)
+        assert read(0x4001ff34) == 0x5846e019
+        assert read(watch) == 0 and cpu.mem_read(host, 1)[0] == 0
+        reload_os(25)
+        assert read(0x4001ff34) == 0
+
+    # 4. Armed COP abort records 0x19 without disabling CPU watch, and a later
+    # CPU xf2_trip preserves 0x19 instead of overwriting it.
+    put(watch, 1)
+    cpu.mem_write(host, b'\x02')
+    put(0x60000000, 0xaa)
+    call(0x1e0, 0x3b1f8, 0x500000, 4)
+    assert read(0x4001ff34) == 0x5846e019 and read(watch) == 1
+    put(0x60000000, 0x55)
+    call(sym['xf2_trip'], 0xf74, 3)
+    assert read(0x4001ff34) == 0x5846e019
+    reload_os(25)
+    print('PASS boot mailbox clear, CLRF, and armed CPU/COP abort capture (0x19)')
 
 
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
@@ -441,3 +496,4 @@ playback(baseline)
 if not baseline:
     playback(False, controls=True)
     runaway_skip()
+    abort_and_fault_hygiene()

@@ -88,13 +88,27 @@ class Recovery(unittest.TestCase):
 def test_xf2s_word_11():
     import struct
 
-    for low, expected in [(0x47, (4, 3, 0)), (0x87, (0, 0, 3)), (0xad, (0, 0, 22)), (0xb1, (0, 0, 24))]:
+    cases = [
+        (0x47, (4, 3, 0, 0)),
+        (0x87, (0, 0, 3, 3)),
+        (0xad, (0, 0, 22, 22)),
+        (0xb1, (0, 0, 24, 24)),
+        (0xb3, (0, 0, 25, 25)),
+        (0xf1, (0, 0, 24, 0)),
+    ]
+    for low, expected in cases:
         raw = struct.pack('<12I', h.xf.MAGIC, *([0] * 10), 0x03020100 | low)
         with patch.object(h.ctl, 'sg_exec', return_value=raw):
             status = h.xf.read_status('mock')
-        assert (status['last_arm_stage'], status['last_play_stage'], status['last_fault']) == expected
+        actual = (status['last_arm_stage'], status['last_play_stage'],
+                  status['last_fault'], status['prev_boot_fault'])
+        assert actual == expected
         assert status['cov_other_reason'] == 1
         assert (status['arm_received'], status['arm_deferred'], status['arm_completed']) == (1, 2, 3)
+
+    with patch.object(h.ctl, 'sg_exec') as sg_exec:
+        h.xf.clear_fault('mock')
+    sg_exec.assert_called_once_with('mock', h.xf.vendor42(b'CLRF'), timeout_ms=5000)
 
 
 def test_recovery_only_cli(monkeypatch, capsys):

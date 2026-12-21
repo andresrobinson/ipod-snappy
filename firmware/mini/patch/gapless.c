@@ -2261,6 +2261,12 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             xf2_host_scsi_disarm();
             return 0u;
         }
+        if (cdb[2] == 'C' && cdb[3] == 'L' && cdb[4] == 'R' && cdb[5] == 'F') {
+            XF_BOOT_FAULT = 0;
+            if ((XF2_PLAY ^ XF2_FAULT_TAG) <= XF_ABORT) XF2_PLAY = 0;
+            *xf2_fault_slot() = 0;
+            return 0u;
+        }
         if (cdb[2] == 0x58u && cdb[3] == 0x46u && cdb[4] == 0x32u && cdb[5] == 0x53u) {
             uint32_t reply[12];
             if (g_xf2_disarming) xf2_host_scsi_disarm();
@@ -2287,10 +2293,17 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             if (stage <= 4u) counts |= stage << 4;
             uint32_t play = XF2_PLAY;
             if ((play ^ XF2_PLAY_TAG) <= 7u) counts |= (play ^ XF2_PLAY_TAG) << 1;
-            /* Bit 7 distinguishes a fault from the two stage fields. */
-            if (XF_BOOT_FAULT) play = XF_BOOT_FAULT;
-            if ((play ^ XF2_FAULT_TAG) <= XF_RUNAWAY_SKIP)
-                counts = (counts & ~255u) | 128u | ((play ^ XF2_FAULT_TAG) << 1);
+            /* Bit 7 distinguishes a fault from the two stage fields; bit 6
+             * distinguishes a live current-boot fault (1) from a previous-boot cause (0). */
+            uint32_t fault = 0u, live = 0u;
+            if ((XF_BOOT_FAULT ^ XF2_FAULT_TAG) - 1u < XF_ABORT) {
+                fault = XF_BOOT_FAULT ^ XF2_FAULT_TAG;
+            } else if ((play ^ XF2_FAULT_TAG) - 1u < XF_ABORT) {
+                fault = play ^ XF2_FAULT_TAG;
+                live = 64u;
+            }
+            if (fault)
+                counts = (counts & ~255u) | 128u | live | (fault << 1);
             reply[11] |= counts; /* reason is 0 or 1 */
             STOCK_CACHE_FLUSH();
             void *bot = *(void **)((uint8_t *)cmd_obj + 0x08u);
@@ -2486,11 +2499,11 @@ uint32_t hook_boot_init(const char *name, void (*fn)(void), uint32_t arg,
 #ifdef PATCH_XFADE2
     volatile uint32_t *slot = xf2_fault_slot();
     uint32_t fault = *slot;
+    *slot = 0;
     XF_BOOT_FAULT = 0;
     XF2_PLAY = 0;
-    if ((fault ^ XF2_FAULT_TAG) - 1u < XF_RUNAWAY_SKIP) {
+    if ((fault ^ XF2_FAULT_TAG) - 1u < XF_ABORT) {
         XF_BOOT_FAULT = fault;
-        *slot = 0;
     }
 #endif
 #ifdef PATCH_HEAP_DIAG9

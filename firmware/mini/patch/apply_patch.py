@@ -341,6 +341,9 @@ def main() -> int:
             (0x12a010, 0xebffc3f8, "hook_xf2_next", False),
             (0x12a110, 0xebffc3b8, "hook_xf2_next", False),
             (0x12a150, 0xebffc391, "hook_xf2_peek", False),
+            (0x1b0, 0xeb00ec10, "hook_xf2_abort", False),
+            (0x1c8, 0xeb00ec0a, "hook_xf2_abort", False),
+            (0x1e0, 0xeb00ec04, "hook_xf2_abort", False),
         ]
         for address, expected, symbol, tail in xf2_hooks:
             assert struct.unpack_from("<I", osos, address)[0] == expected
