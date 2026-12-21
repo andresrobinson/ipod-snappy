@@ -32,6 +32,7 @@
 
 ## Mini 0.5.2
 
+- Gate `xf2_signal_ready` on `g_xf2_sleeping && xf_audio_available() != 0` so post-prime publication gaps do not spuriously wake the sleeping worker, and refresh `g_xf2_worker_at` in `xf2_supervise` during legitimate mailbox sleep (`!g_xf2_busy && g_xf2_sleeping`) so waiting on the producer does not falsely trip `XF_WORKER`.
 - Fix the XF2 post-prime publication-gap freeze (`xf2_worker_ready` now sleeps on its stock mailbox instead of busy-yielding into `XF_GAP`), fix `xf2_prepare_next` path hashing to use the stock 55-char (`0x37`) limit for longer filenames, and make `xf2_abort_wait` always trigger REBT with the exact cause recorded so no armed stall can disarm into a frozen player.
 - Make the XF2 audio-progress watchdog (`0x17`) fire for any armed playing stall after 1.5 s regardless of DMA-started, DMA-paused, polling or `g_audio_engine` gates, and make host `F7 42 DSAR` always disarm immediately without rebooting even while stalled.
 - Unconditionally consume and clear the XF2 IRAM fault mailbox at boot, separate previous-boot (`prev_boot_fault`) from live faults in `XF2S`, add explicit host `F7 42 CLRF` clearing, hook armed Undefined/Prefetch/Data Abort vectors (`0x1b0`/`0x1c8`/`0x1e0`) to record cause `0x19` (`XF_ABORT`), and harden `xf2_fallback_drain` and runaway-skip state clearing.

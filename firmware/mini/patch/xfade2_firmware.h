@@ -70,6 +70,7 @@ static uint32_t g_xf2_policy;
 static uint32_t g_xf2_enabled, g_xf2_sc, g_xf2_gain;
 uint32_t g_xf2_active;
 volatile uint32_t g_xf2_busy;
+volatile uint32_t g_xf2_sleeping;
 static volatile uint32_t g_xf2_polling;
 
 /* 151468 -> 120534 advances the same sample count as F7 53. A task
@@ -95,7 +96,7 @@ static void xf2_audio_watch(uint32_t now) {
 }
 
 uint32_t g_xf2_stock_track;
-static uint32_t g_xf2_bytes, g_xf2_epoch, g_xf2_sleeping;
+static uint32_t g_xf2_bytes, g_xf2_epoch;
 /* All mutable XF2 state belongs to the boot-cleared range. Explicitly
  * clear both shared objects through the alias used by COP/DMA as well.
  * Neither the old arena nor any prior stock listener may be followed. */
@@ -382,9 +383,10 @@ static void __attribute__((target("thumb"),noinline)) xf2_signal(uint8_t *q) {
     } else g_xf2_sleeping=1;
 }
 static void __attribute__((target("thumb"),noinline)) xf2_signal_ready(uint8_t *q) {
-    if(g_xf2.writer!=g_xf2.reader &&
-       (g_xf2.started || xf_audio_current(&g_xf2)->published>=2u*XF_AUDIO_BLOCK))
-        xf2_signal(q);
+    uint32_t irq=xf2_irq();
+    int wake=g_xf2_active && g_xf2_sleeping && xf_audio_available(&g_xf2,XF_AUDIO_BLOCK)!=0;
+    xf2_restore(irq);
+    if(wake)xf2_signal(q);
 }
 /* In stock mode return its mailbox readiness; in native mode probe the spool.
  * Sleep is armed before rechecking publication under the same CPU exclusion. */

@@ -9,9 +9,9 @@ import struct
 import subprocess
 import sys
 
-from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_CODE
 from unicorn.arm_const import (UC_CPU_ARM_TI925T, UC_ARM_REG_CPSR, UC_ARM_REG_LR,
-                               UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_SP)
+                               UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R4, UC_ARM_REG_SP)
 
 build = Path(sys.argv[1] if len(sys.argv) > 1 else 'build/mini/xf2')
 image = (build / 'image.osos.bin').read_bytes()
@@ -754,7 +754,258 @@ def song_prime_and_recovery():
         call(0x1582e8, 0xf74 if i == 31 else 0x1582ec)
     assert read(0x4001ff34) == 0x5846e017
     reload_os(23)
-    print('PASS real-song 0x233a72d0 path-hash, 68 ms gap sleep, and 0x17 REBT recovery')
+
+    # 2c. Full CPU+COP+Worker+IRQ dual-task model of 0x233a72d0:
+    #     - Legitimate sleep (g_xf2_sleeping=1, g_xf2_busy=0, n=0) must NOT trip
+    #       XF_WORKER (cause 2) while waiting on the producer, and xf2_signal_ready
+    #       must NOT spuriously wake the sleeping worker when n == 0.
+    #     - Song 1 must play past 5 s with audio advancing, DMA retiring, and
+    #       zero spurious mailbox wakes.
+    #     - If a woken worker (g_xf2_sleeping=0) genuinely hangs, XF_WORKER (2)
+    #       still trips REBT at 3 s.
+    reload_os(0)
+    cpu.mem_write(0x40008000, image[0x338bb8:0x33d244])
+    for addr in (0x3f4c4, 0xa693c, 0x45d80, 0x112544, 0x114d3c, 0x11a280,
+                 0xe44fc, 0xe5734, 0xf5078, 0xf4668, 0x9a908, 0x7727c,
+                 0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
+                 0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410, 0x4001b5b4):
+        put(addr, 0xe12fff1e)
+    cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+    cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_enabled'], 1)
+    put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_scratch_buf'], 0x14000000)
+
+    now_us = 10_000_000
+    put(timer, now_us - 50000)
+    put(0x60004000, 1)
+    put(0x60004020, 1)
+    put(0x60005000, 0x80000000)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    put(timer, now_us)
+    put(0x60000000, 0x55)
+
+    # Feed real 0x233a72d0 iTunesDB record
+    put(ctrl_obj, prefs_obj)
+    cpu.mem_write(prefs_obj + 0xb1e, b'\x01')
+    put(ctrl_obj + 0x2a8, entry_obj)
+    put(entry_obj + 0x20, track_obj)
+    h_f, _, _, loc_str = tracks[0x233a72d0]
+    loc_bytes = loc_str.encode('ascii') + b'\x00'
+    cpu.mem_write(mhit_buf, h_f)
+    cpu.reg_write(UC_ARM_REG_R2, len(h_f))
+    call(sym['hook_mhit_parsed'], stop, mhit_buf, len(h_f))
+    cpu.mem_write(path_buf, loc_bytes)
+    cpu.reg_write(UC_ARM_REG_R2, len(loc_str))
+    call(sym['hook_location_parsed'], stop, track_obj, path_buf)
+    cpu.mem_write(path_buf, loc_bytes)
+    put(path_buf + 0x10c, 101)
+    cpu.reg_write(UC_ARM_REG_R2, 255)
+    call(sym['hook_mfil_queue'], stop, path_buf, path_buf + 0x200)
+    cpu.mem_write(track_obj + 0xb0, loc_bytes)
+    put(track_obj + 0xe0, 0x233a72d0)
+    put(dev + 24, 0x233a72d0)
+    call(sym['xf2_track'] | 1, stop, 0, ctrl_obj)
+
+    pool, codec = 0x540000, 0x560000
+    cpu.mem_write(engine, bytes(0x9200))
+    cpu.mem_write(queue, bytes(0x2100))
+    put(engine + 0x2e40, 44100)
+    cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+    put(engine + 0x90c8, 4096)
+    put(engine + 0x2e80, queue)
+    cpu.mem_write(engine + 0x1740, b'101.m4a\x00')
+    put(engine + 0x1310, 1)
+    put(queue + 0x18, 1)
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    put(pool + 0x2c, 8192)
+
+    box, ring_buf = queue + 0x1f7c, 0x572000
+    ev_obj, ev_vt, ev_sig, ev_wait = 0x570000, 0x570010, 0x570100, 0x570104
+    put(box, ev_obj)
+    put(box + 0x30, ring_buf)
+    put(box + 0x34, 16)
+    put(box + 0x38, 16)
+    put(box + 0x3c, 0)
+    put(box + 0x40, 0)
+    put(box + 0x44, 1)
+    put(ev_obj, ev_vt)
+    put(ev_vt + 0, ev_sig - ev_vt)
+    put(ev_vt + 4, ev_wait - ev_vt)
+    put(ev_sig, 0xe12fff1e)
+    put(ev_wait, 0xe12fff1e)
+
+    aac_vt = 0x2398c
+    put(codec, aac_vt)
+    put(codec + 0x2d14, 0)
+    obj = read(0x1dc98)
+    put(obj + 8, 0)
+    fn_decode = aac_vt + read(aac_vt + 0x0c)
+    fn_eof = aac_vt + read(aac_vt + 0x14)
+    fn_fbytes = aac_vt + read(aac_vt + 0x20)
+    cpu.mem_write(fn_decode, struct.pack('<II', 0xe3a00001, 0xe12fff1e))
+    cpu.mem_write(fn_eof, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+    cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+    cpu.ctl_flush_tb()
+
+    # Check 1: Legitimate worker sleep (g_xf2_sleeping=1, g_xf2_busy=0) during
+    # a 3.5 s non-audio wait (e.g. paused) must NOT trip XF_WORKER (cause 2).
+    put(sym['g_xf2_opening'], 0)
+    put(sym['g_audio_engine'], engine)
+    put(sym['g_xf2_active'], 1)
+    put(sym['g_xf2_busy'], 0)
+    put(sym['g_xf2_sleeping'], 1)
+    put(sym['g_xf2_worker_at'], now_us)
+    cpu.mem_write(engine + 0x2994, b'\x01')  # paused so 0x17 does not fire
+    for i in range(72):
+        t_i = now_us + i * 50000
+        put(timer, t_i)
+        put(sym['g_xf2_ui_at'], t_i)
+        call(0x1582e8, 0x1582ec)
+    assert read(0x4001ff34) == 0, 'legitimate worker sleep falsely tripped XF_WORKER'
+    cpu.mem_write(engine + 0x2994, b'\x00')
+    put(sym['g_audio_engine'], 0)
+    put(sym['g_xf2_active'], 0)
+    put(sym['g_xf2_sleeping'], 0)
+
+    # Check 2: Dual-task CPU+COP+Worker+IRQ playback of 0x233a72d0 past 5 s.
+    now_us += 72 * 50000
+    put(timer, now_us)
+    put(sym['g_xf2_tick'], now_us)
+    put(sym['g_xf2_ui_at'], now_us)
+    worker_sleeping = False
+    event_pending = False
+    pool_used = 0
+    dma_started = False
+    dma_next_retire_us = 0
+    cop_pending_us = None
+    slots_committed = 0
+    slots_retired = 0
+    spurious_wakes = 0
+    last_irq_us = now_us
+    yield_reason = None
+
+    def sim_hook(uc, addr, size, user_data):
+        nonlocal worker_sleeping, event_pending, pool_used, dma_started
+        nonlocal dma_next_retire_us, cop_pending_us, yield_reason
+        nonlocal slots_committed, spurious_wakes
+        if addr == ev_sig:
+            # Check whether the spool actually has audio available when woken.
+            pub = read(sym['g_xf2'] + 0x08)
+            con = read(sym['g_xf2'] + 0x0c)
+            if pub <= con:
+                spurious_wakes += 1
+            event_pending = True
+            worker_sleeping = False
+        elif addr == ev_wait:
+            if event_pending:
+                event_pending = False
+            else:
+                worker_sleeping = True
+                yield_reason = 'wait'
+                uc.emu_stop()
+        elif addr == 0x4001b410:
+            yield_reason = 'yield'
+            uc.emu_stop()
+        elif addr == 0x4001da50:
+            out_ptr = uc.reg_read(UC_ARM_REG_R1)
+            put(out_ptr, 0x580000 + (pool_used & 31) * 4096 if pool_used < 32 else 0)
+        elif addr == 0x4001b4f0:
+            pool_used += 1
+            slots_committed += 1
+        elif addr == 0x20c88:
+            put(uc.reg_read(UC_ARM_REG_R1), 0x580000)
+        elif addr == 0x4001b400:
+            dma_started = True
+            dma_next_retire_us = now_us + 23220
+        elif addr == fn_decode:
+            cop_pending_us = now_us + 4000  # 4 ms COP frame decode (creates real post-prime gap)
+        elif addr == 0xf74:
+            yield_reason = 'rebt'
+            uc.emu_stop()
+
+    hooks = [cpu.hook_add(UC_HOOK_CODE, sim_hook, begin=a, end=a)
+             for a in (ev_sig, ev_wait, 0x4001b410, 0x4001da50, 0x4001b4f0,
+                       0x20c88, 0x4001b400, fn_decode, 0xf74)]
+    try:
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
+            cpu.reg_write(reg, val)
+        prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe80000),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R4, queue)]:
+            cpu.reg_write(reg, val)
+        work_ctx, work_pc = cpu.context_save(), 0x151324
+
+        def pc_thumb():
+            pc = cpu.reg_read(UC_ARM_REG_PC)
+            return pc | 1 if (cpu.reg_read(UC_ARM_REG_CPSR) & 0x20) else pc
+
+        sim_start = now_us
+        while now_us - sim_start < 5_200_000:
+            put(timer, now_us)
+            if cop_pending_us is not None and now_us >= cop_pending_us:
+                cop_pending_us = None
+                put(0x60000000, 0xaa)
+                call(0x110778, stop, obj, 2)
+                put(0x60000000, 0x55)
+            if dma_started and now_us >= dma_next_retire_us:
+                if pool_used > 0:
+                    pool_used -= 1
+                    slots_retired += 1
+                dma_next_retire_us += 23220
+            if not worker_sleeping:
+                cpu.context_restore(work_ctx)
+                yield_reason = None
+                cpu.emu_start(work_pc, stop, count=200000)
+                work_pc = cpu.reg_read(UC_ARM_REG_LR) if yield_reason in ('yield', 'wait') else pc_thumb()
+                work_ctx = cpu.context_save()
+                assert yield_reason != 'rebt', f'unexpected worker REBT cause={read(0x4001ff34)&0xff}'
+            cpu.context_restore(prod_ctx)
+            yield_reason = None
+            cpu.emu_start(prod_pc, stop, count=200000)
+            prod_pc = cpu.reg_read(UC_ARM_REG_LR) if yield_reason == 'yield' else pc_thumb()
+            prod_ctx = cpu.context_save()
+            assert yield_reason != 'rebt', f'unexpected producer REBT cause={read(0x4001ff34)&0xff}'
+            now_us += 1000
+            if now_us - last_irq_us >= 50000:
+                last_irq_us = now_us
+                put(timer, now_us)
+                put(sym['g_xf2_ui_at'], now_us)
+                yield_reason = None
+                for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+                    cpu.reg_write(reg, val)
+                cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+                assert yield_reason != 'rebt', f'unexpected IRQ REBT cause={read(0x4001ff34)&0xff}'
+    finally:
+        for hh in hooks:
+            cpu.hook_del(hh)
+
+    samples_out = read(engine + 0x2e08)
+    assert dma_started and slots_retired > 200, f'dma_started={dma_started} retired={slots_retired}'
+    assert samples_out >= 5 * 44100, f'audio did not advance past 5 s: {samples_out} samples'
+    assert spurious_wakes == 0, f'spurious mailbox wakes on empty spool: {spurious_wakes}'
+
+    # Check 3: A woken/busy worker (g_xf2_sleeping=0) that genuinely hangs still
+    # trips XF_WORKER (cause 2) -> REBT at 3 s.
+    put(sym['g_xf2_sleeping'], 0)
+    put(sym['g_xf2_pool_wait'], 0)
+    put(sym['g_xf2_worker_at'], now_us)
+    cpu.mem_write(engine + 0x2994, b'\x01')  # isolate XF_WORKER from 0x17
+    for i in range(61):
+        t_i = now_us + i * 50000
+        put(timer, t_i)
+        put(sym['g_xf2_ui_at'], t_i)
+        put(sym['g_xf2_decode_at'], t_i)
+        call(0x1582e8, 0xf74 if i == 60 else 0x1582ec)
+    assert read(0x4001ff34) == 0x5846e002
+    reload_os(2)
+    print('PASS real-song 0x233a72d0 CPU+COP+worker >5 s playback, 0 spurious wakes, sleep/watchdog checks')
 
 
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (

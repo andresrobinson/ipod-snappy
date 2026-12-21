@@ -19,6 +19,7 @@ volatile uint32_t xf2_watch_line[8] __attribute__((section(".data.watch_line"),a
 static volatile uint8_t *volatile g_xf2_stock_loop;
 extern uint32_t g_xf2_active;
 extern volatile uint32_t g_xf2_busy;
+extern volatile uint32_t g_xf2_sleeping;
 
 #define XF_REG(a) (*(volatile uint32_t *)(a))
 /* Stock 105de4 -> 14aec0, pin 0x23 (GPIOD input bit 3). */
@@ -139,6 +140,8 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
         if(state==1 || state==2)g_xf2_worker_at=now;
         else if(now-g_xf2_worker_at>=XF2_STALL_US)xf2_trip(XF_WORKER);
     }
+    if(g_xf2_active && !g_xf2_busy && g_xf2_sleeping)
+        g_xf2_worker_at=now;
     if((g_xf2_active || g_xf2_busy) && now-g_xf2_worker_at>=XF2_STALL_US)
         xf2_trip(g_xf2_pool_wait ? XF_POOL : XF_WORKER);
     if(g_xf2_producing && now-g_xf2_decode_at>=XF2_STALL_US)xf2_trip(XF_DECODER);
