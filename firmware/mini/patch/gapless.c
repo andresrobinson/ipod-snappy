@@ -357,7 +357,11 @@ static const uint16_t k_xfade_sin_q15[65] = {
     32767u,
 };
 
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((target("thumb"),noinline)) xfade_sin_q15(uint32_t t_q15) {
+#else
 static inline uint32_t xfade_sin_q15(uint32_t t_q15) {
+#endif
     if (t_q15 >= 32768u) return 32767u;
     uint32_t idx = t_q15 >> 9;          /* 0..63 */
     uint32_t frac = t_q15 & 511u;       /* 0..511 */
@@ -2371,6 +2375,7 @@ uint32_t hook_scsi_exec(void *lun, void *cmd_obj) {
     if (XF_XHNG == XF_USB && xf2_fs_hooks_armed()) for (;;) {}
 #endif
     uint32_t result = xf2_scsi_body(lun, cmd_obj);
+    g_xf2_usb_progress_at = PP5020_USEC_TIMER;
     g_xf2_usb_busy = 0;
     return result;
 }

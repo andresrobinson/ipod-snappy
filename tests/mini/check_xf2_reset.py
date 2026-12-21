@@ -796,7 +796,7 @@ def song_prime_and_recovery():
                  0xe44fc, 0xe5734, 0xf5078, 0xf4668, 0x9a908, 0x7727c,
                  0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
                  0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
-                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410, 0x4001b5b4):
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410, 0x9155c, 0x4001b5b4):
         put(addr, 0xe12fff1e)
     cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
     cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
@@ -952,7 +952,7 @@ def song_prime_and_recovery():
                 worker_sleeping = True
                 yield_reason = 'wait'
                 uc.emu_stop()
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             yield_reason = 'yield'
             uc.emu_stop()
         elif addr == 0x4001da50:
@@ -973,7 +973,7 @@ def song_prime_and_recovery():
             uc.emu_stop()
 
     hooks = [cpu.hook_add(UC_HOOK_CODE, sim_hook, begin=a, end=a)
-             for a in (ev_sig, ev_wait, 0x4001b410, 0x4001da50, 0x4001b4f0,
+             for a in (ev_sig, ev_wait, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0,
                        0x20c88, 0x4001b400, fn_decode, 0xf74)]
     try:
         for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
@@ -1093,7 +1093,7 @@ def dsar_handback_real_song():
                  0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
                  0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
                  0x14e8b8, 0x109f8c, 0x143c80,
-                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410, 0x9155c,
                  0x4001b4bc, 0x4001b5b4):
         put(addr, 0xe12fff1e)
     # 0x20c10 (get EQ) -> NULL; 0x11a1a4 (slot bytes) -> 4096;
@@ -1221,7 +1221,7 @@ def dsar_handback_real_song():
                 worker_sleeping = True
                 yield_reason = 'wait'
                 uc.emu_stop()
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             yield_reason = 'yield'
             uc.emu_stop()
         elif addr == 0x4001da50:
@@ -1283,7 +1283,7 @@ def dsar_handback_real_song():
             uc.emu_stop()
 
     hooks = [cpu.hook_add(UC_HOOK_CODE, sim_hook, begin=a, end=a)
-             for a in (ev_sig, ev_wait, 0x4001b410, 0x4001da50, 0x4001b4f0,
+             for a in (ev_sig, ev_wait, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0,
                        0x4001b4bc, 0x20c88, 0x10ca64, 0x4001b400, 0x109f8c,
                        0x143c80, 0x4001b5b4, fn_decode, 0xf74)]
     try:
@@ -1392,11 +1392,14 @@ def dsar_handback_real_song():
     def quiesce_yield(uc, addr, size, user_data):
         t_q[0] += 50000
         put(timer, t_q[0])
+    put(0x9155c, 0xe12fff1e)
     qh = cpu.hook_add(UC_HOOK_CODE, quiesce_yield, begin=0x4001b410, end=0x4001b410)
+    qh2 = cpu.hook_add(UC_HOOK_CODE, quiesce_yield, begin=0x9155c, end=0x9155c)
     try:
         call(sym['xf2_handback'] | 1, 0xf74, engine, queue)
     finally:
         cpu.hook_del(qh)
+    cpu.hook_del(qh2)
     assert read(0x4001ff34) == 0x5846e00a, f'expected XF_QUIESCE (10), got {read(0x4001ff34):#x}'
     reload_os(10)
     print('PASS real-song 0x233a72d0 arm -> play -> seek -> DSAR seamless stock hand-back + XF_QUIESCE fallback')
@@ -1423,7 +1426,7 @@ def diag_snapshot_readonly():
     # 1. Callable at idle (unarmed, engine == NULL)
     put(0xf000f044, 0)
     idle = fetch_xf2d()
-    assert idle['magic'] == 'XF2D' and idle['version'] == 7 and idle['size'] == 452
+    assert idle['magic'] == 'XF2D' and idle['version'] == 8 and idle['size'] == 460
     assert idle['track_owner'] == 0 and idle['track_owner_name'] == 'none'
     assert idle['native_decline_reason'] == 0 and idle['native_decline_reason_name'] == 'none'
     assert idle['seq'] == 1 and idle['copied_at'] == idle['now_us']
@@ -1606,7 +1609,7 @@ def accounting_real_song_start_seek_and_guard():
                  0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
                  0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
                  0x14e8b8, 0x109f8c, 0x143c80,
-                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410, 0x9155c,
                  0x4001b4bc, 0x4001b5b4):
         put(addr, 0xe12fff1e)
     cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
@@ -1756,7 +1759,7 @@ def accounting_real_song_start_seek_and_guard():
                 worker_sleeping = True
                 yield_reason = 'wait'
                 uc.emu_stop()
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             yield_reason = 'yield'
             uc.emu_stop()
         elif addr == 0x4001da50:
@@ -1785,7 +1788,7 @@ def accounting_real_song_start_seek_and_guard():
             uc.emu_stop()
 
     hooks = [cpu.hook_add(UC_HOOK_CODE, sim_hook, begin=a, end=a)
-             for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x4001da50,
+             for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x9155c, 0x4001da50,
                        0x4001b4f0, 0x20c88, 0x4001b400, fn_decode, 0x4001b5b4, 0xf74)]
     try:
         for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
@@ -2155,12 +2158,12 @@ def stock_owned_and_ownership_tests():
             uc.reg_write(UC_ARM_REG_R0, 0)
         elif addr == 0x14e8b8:  # STOCK_PCMQ_FLUSH (must NOT be called by stock-owned seek!)
             st['pcmq_flushes'] += 1
-        elif addr == 0x4001b410:  # IRAM_YIELD
+        elif addr in (0x4001b410, 0x9155c):  # IRAM_YIELD
             now_us += 1000
             put(timer, now_us)
 
     hook_addrs = [fn_close, fn_fb, fn_eof_a, fn_dec, fn_rdy, 0x4001b8c0, 0x4001da50, 0x4001b4f0,
-                  0x4001b4bc, 0x4001b400, 0x4001b408, 0x4001b5b4, 0x14e8b8, 0x4001b410]
+                  0x4001b4bc, 0x4001b400, 0x4001b408, 0x4001b5b4, 0x14e8b8, 0x4001b410, 0x9155c]
     for a in hook_addrs:
         put(a, 0xe12fff1e)
     cpu.ctl_flush_tb()
@@ -2343,13 +2346,13 @@ def stock_owned_and_ownership_tests():
             dsar_st['reinit_cnt'] += 1
             dsar_st['wedged'] = False  # pool is now clean and free!
             uc.reg_write(UC_ARM_REG_R0, 1)
-        elif addr == 0x4001b410:  # IRAM_YIELD
+        elif addr in (0x4001b410, 0x9155c):  # IRAM_YIELD
             now_us += 1000
             put(timer, now_us)
 
     dh_addrs = [fn_close, fn_fb, fn_eof_a, fn_dec, fn_rdy, 0x4001b8c0, 0x4001da50, 0x4001b4f0,
                 0x4001b4bc, 0x4001b400, 0x4001b408, 0x4001b5b4, 0x14e8b8, 0x1238d0,
-                0x14eb78, 0x109f8c, 0x143c80, 0x4001b410]
+                0x14eb78, 0x109f8c, 0x143c80, 0x4001b410, 0x9155c]
     for a in dh_addrs:
         put(a, 0xe12fff1e)
     cpu.ctl_flush_tb()
@@ -2404,7 +2407,7 @@ def native_seek_and_headroom_check():
                  0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
                  0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
                  0x14e8b8, 0x109f8c, 0x143c80,
-                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410, 0x9155c,
                  0x4001b4bc, 0x4001b5b4):
         put(addr, 0xe12fff1e)
     cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
@@ -2549,7 +2552,7 @@ def native_seek_and_headroom_check():
                 st['worker_sleeping'] = True
                 st['yield_reason'] = 'wait'
                 uc.emu_stop()
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             st['yields'] += 1
             st['yield_reason'] = 'yield'
             uc.emu_stop()
@@ -2579,7 +2582,7 @@ def native_seek_and_headroom_check():
             uc.emu_stop()
 
     hooks = [cpu.hook_add(UC_HOOK_CODE, h37, begin=a, end=a)
-             for a in (0x642b8, xf2_cancel_addr, ev_sig, ev_wait, 0x4001b410,
+             for a in (0x642b8, xf2_cancel_addr, ev_sig, ev_wait, 0x4001b410, 0x9155c,
                        0x4001da50, 0x4001b4f0, 0x20c88, 0x4001b400, fn_decode, 0x4001b5b4, 0xf74)]
     try:
         for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
@@ -2681,7 +2684,7 @@ def repo039_device_seek_and_scheduler_check():
                  0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
                  0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
                  0x14e8b8, 0x109f8c, 0x143c80,
-                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410, 0x9155c,
                  0x4001b4bc, 0x4001b5b4):
         put(addr, 0xe12fff1e)
     cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
@@ -2815,7 +2818,7 @@ def repo039_device_seek_and_scheduler_check():
                 st['worker_sleeping'] = True
                 st['yield_reason'] = 'wait'
                 uc.emu_stop()
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             # Real PP5020 IRAM_YIELD: sets CPU_CTL PROC_SLEEP (0x60007000 |= 0x80000000)
             put(0x60007000, read(0x60007000) | 0x80000000)
             st['prod_halted'] = True
@@ -2850,7 +2853,7 @@ def repo039_device_seek_and_scheduler_check():
             uc.emu_stop()
 
     hooks = [cpu.hook_add(UC_HOOK_CODE, h39, begin=a, end=a)
-             for a in (xf2_cancel_addr, ev_sig, ev_wait, 0x4001b410,
+             for a in (xf2_cancel_addr, ev_sig, ev_wait, 0x4001b410, 0x9155c,
                        0x4001da50, 0x4001b4f0, 0x20c88, 0x4001b400, fn_decode, 0x4001b5b4, 0xf74)]
     try:
         for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf40000),
@@ -2966,7 +2969,7 @@ def repo039_device_seek_and_scheduler_check():
     assert st['pre_scrub_frames'] >= 200, f'expected >=2x real-time in 2.4 s, got {st["pre_scrub_frames"]}'
     assert st['pre_scrub_max_used'] >= 150000, f'expected pre-scrub headroom, got {st["pre_scrub_max_used"]}'
     assert st['post_scrub_max_used'] >= 150000, f'expected post-scrub headroom, got {st["post_scrub_max_used"]}'
-    assert snap['version'] == 7 and snap['size'] == 452
+    assert snap['version'] == 8 and snap['size'] == 460
     assert snap['decode_iters'] > 0 and snap['decode_yields'] > 0
     assert snap['decode_wait_us'] > 0 and snap['decode_wait_reason'] in (1, 2)
     print(f'PASS REPO-039: 2.4 s play + 6 scrubs/1.2 s (0 trips) + PP5020 scheduler '
@@ -2995,7 +2998,7 @@ def repo041_sp4_and_waker_proof_check():
                  0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
                  0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
                  0x14e8b8, 0x109f8c, 0x143c80,
-                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410, 0x9155c,
                  0x4001b4bc, 0x4001b5b4):
         put(addr, 0xe12fff1e)
     cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
@@ -3178,7 +3181,7 @@ def repo041_sp4_and_waker_proof_check():
                 st['worker_sleeping'] = True
                 st['yield_reason'] = 'wait'
                 uc.emu_stop()
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             put(0x60007000, read(0x60007000) | 0x80000000)
             st['prod_halted'] = True
             st['yield_reason'] = 'yield'
@@ -3235,7 +3238,7 @@ def repo041_sp4_and_waker_proof_check():
             uc.emu_stop()
 
     hooks = [cpu.hook_add(UC_HOOK_CODE, h41, begin=a, end=a)
-             for a in (ev_sig, ev_wait, 0x4001b410, 0x4001da50, 0x4001b4f0,
+             for a in (ev_sig, ev_wait, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0,
                        0x20c88, 0x4001b400, 0x4001b408, fn_decode, 0x4001b5b4, 0xf74)]
     cpu.ctl_flush_tb()
     try:
@@ -3460,7 +3463,7 @@ def repo043_seek_gen_fuzz_and_headroom_check():
                  0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
                  0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
                  0x14e8b8, 0x109f8c, 0x143c80,
-                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410, 0x9155c,
                  0x4001b4bc, 0x4001b5b4):
         put(addr, 0xe12fff1e)
     cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
@@ -3601,7 +3604,7 @@ def repo043_seek_gen_fuzz_and_headroom_check():
                 st['worker_sleeping'] = True
                 st['yield_reason'] = 'wait'
                 uc.emu_stop()
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             st['prod_halted'] = True
             st['yield_reason'] = 'yield'
             put(0x60007000, read(0x60007000) | 0x80000000)
@@ -3633,7 +3636,7 @@ def repo043_seek_gen_fuzz_and_headroom_check():
             uc.emu_stop()
 
     hooks = [cpu.hook_add(UC_HOOK_CODE, h43, begin=a, end=a)
-             for a in (ev_sig, ev_wait, 0x4001b410, 0x4001da50, 0x4001b4f0,
+             for a in (ev_sig, ev_wait, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0,
                        0x20c88, 0x4001b400, 0x4001b408, fn_decode, 0x20c10, 0x4001b5b4, 0xf74)]
     cpu.ctl_flush_tb()
     try:
@@ -3719,7 +3722,7 @@ def repo043_seek_gen_fuzz_and_headroom_check():
     length = read(out_len_ptr)
     snap = diag_mod.decode_diag(bytes(cpu.mem_read(buf | 0x10000000, length)))
 
-    assert snap['version'] == 7 and snap['size'] == 452
+    assert snap['version'] == 8 and snap['size'] == 460
     assert snap['arena_target'] == 220500, f'expected arena_target=220500, got {snap["arena_target"]}'
     assert st['used_max'] == 220500, f'expected arena to fill to 220500 while playing, max={st["used_max"]}'
     assert st['pool_max'] <= 6, f'expected DMA pool capped <= 6 slots, got {st["pool_max"]}'
@@ -3769,7 +3772,7 @@ def repo045_post_seek_restart_and_audio_watch():
                      0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
                      0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
                      0x14e8b8, 0x109f8c, 0x143c80,
-                     0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                     0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410, 0x9155c,
                      0x4001b4bc, 0x4001b5b4):
             put(addr, 0xe12fff1e)
         cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
@@ -3984,7 +3987,7 @@ def repo045_post_seek_restart_and_audio_watch():
                 st['sleep_start_us'] = now_us
                 st['yield_reason'] = 'wait'
                 uc.emu_stop()
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             st['prod_halted'] = True
             st['yield_reason'] = 'yield'
             put(0x60007000, read(0x60007000) | 0x80000000)
@@ -4047,7 +4050,7 @@ def repo045_post_seek_restart_and_audio_watch():
             uc.emu_stop()
 
     hooks = [cpu.hook_add(UC_HOOK_CODE, h45, begin=a, end=a)
-             for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x4001da50, 0x4001b4f0,
+             for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0,
                        0x20c88, 0x4001b400, 0x4001b408, 0x14e8b8, fn_decode, 0x4001b5b4, 0xf74)]
     cpu.ctl_flush_tb()
     try:
@@ -4520,7 +4523,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
     cpu.mem_write(fn_eof, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
     cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
 
-    ev_sig, ev_wait = 0x550200, 0x550220
+    ev_sig, ev_wait = 0x552200, 0x552220
     ev_vt, ev_obj = 0x550240, 0x550260
     put(ev_sig, 0xe12fff1e); put(ev_wait, 0xe12fff1e)
     put(ev_vt, ev_sig - ev_vt); put(ev_obj, ev_vt)
@@ -4530,7 +4533,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
     put(queue + 0x1fc0, 1)
 
     for a in (0x642b8, 0x111f48, 0x14e8b8, 0x1207d4, 0x20c10, 0x133be8,
-              0x1204f8, 0x4001b410, 0x4001da50, 0x4001b4f0, 0x4001b400,
+              0x1204f8, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0, 0x4001b400,
               0x4001b470, 0x4001b5b4, 0x20c88, 0x15137c, 0x151384, 0x10ca64):
         put(a, 0xe12fff1e)
     put(0x111f48, 0xe3a00001); put(0x111f48 + 4, 0xe12fff1e)
@@ -4641,7 +4644,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
                 put(queue + 0x1fc0, 1)
                 st['yield_reason'] = 'wait'
                 uc.emu_stop()
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             st['yield_reason'] = 'yield'
             uc.emu_stop()
         elif addr == 0x4001da50:
@@ -4683,7 +4686,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
             uc.emu_stop()
 
     hooks = [cpu.hook_add(UC_HOOK_CODE, h47, begin=a, end=a)
-             for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x4001da50, 0x4001b4f0,
+             for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0,
                        0x20c88, 0x4001b400, 0x14e8b8, 0x1207d4, fn_decode,
                        0x4001b5b4, 0xf74)]
     try:
@@ -4872,7 +4875,7 @@ def repo049_per_insn_seek_invariant_and_debounce():
     cpu.mem_write(fn_eof, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
     cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
 
-    ev_sig, ev_wait = 0x550200, 0x550220
+    ev_sig, ev_wait = 0x552200, 0x552220
     ev_vt, ev_obj = 0x550240, 0x550260
     put(ev_sig, 0xe12fff1e); put(ev_wait, 0xe12fff1e)
     put(ev_vt, ev_sig - ev_vt); put(ev_obj, ev_vt)
@@ -4882,7 +4885,7 @@ def repo049_per_insn_seek_invariant_and_debounce():
     put(queue + 0x1fc0, 1)
 
     for a in (0x642b8, 0x111f48, 0x14e8b8, 0x1207d4, 0x20c10, 0x133be8,
-              0x1204f8, 0x4001b410, 0x4001da50, 0x4001b4f0, 0x4001b400,
+              0x1204f8, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0, 0x4001b400,
               0x4001b470, 0x4001b5b4, 0x20c88, 0x15137c, 0x151384, 0x10ca64):
         put(a, 0xe12fff1e)
     put(0x111f48, 0xe3a00001); put(0x111f48 + 4, 0xe12fff1e)
@@ -5061,7 +5064,7 @@ def repo049_per_insn_seek_invariant_and_debounce():
                 put(queue + 0x1fc0, 1)
                 st['yield_reason'] = 'wait'
                 uc.emu_stop()
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             st['yield_reason'] = 'yield'
             uc.emu_stop()
         elif addr == 0x4001da50:
@@ -5105,7 +5108,7 @@ def repo049_per_insn_seek_invariant_and_debounce():
             uc.emu_stop()
 
     hooks = [cpu.hook_add(UC_HOOK_CODE, h49, begin=a, end=a)
-             for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x4001da50, 0x4001b4f0,
+             for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0,
                        0x20c88, 0x4001b400, 0x14e8b8, 0x1207d4, fn_decode,
                        0x4001b5b4, 0x151470, 0xf74)]
     try:
@@ -5347,7 +5350,7 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
     cpu.mem_write(fn_eof, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
     cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
 
-    ev_sig, ev_wait = 0x550200, 0x550220
+    ev_sig, ev_wait = 0x552200, 0x552220
     ev_vt, ev_obj = 0x550240, 0x550260
     put(ev_sig, 0xe12fff1e); put(ev_wait, 0xe12fff1e)
     put(ev_vt, ev_sig - ev_vt); put(ev_obj, ev_vt)
@@ -5357,7 +5360,7 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
     put(queue + 0x1fc0, 1)
 
     for a in (0x642b8, 0x111f48, 0x14e8b8, 0x1207d4, 0x20c10, 0x133be8,
-              0x1204f8, 0x4001b410, 0x4001da50, 0x4001b4f0, 0x4001b400,
+              0x1204f8, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0, 0x4001b400,
               0x4001b470, 0x4001b5b4, 0x20c88, 0x15137c, 0x151384, 0x10ca64):
         put(a, 0xe12fff1e)
     put(0x111f48, 0xe3a00001); put(0x111f48 + 4, 0xe12fff1e)
@@ -5420,7 +5423,7 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
             if rdy:
                 st['in_flight'] = 0
             uc.reg_write(UC_ARM_REG_R0, rdy)
-        elif addr == 0x4001b410:  # IRAM_YIELD
+        elif addr in (0x4001b410, 0x9155c):  # IRAM_YIELD
             st['now'] += 2500
             put(timer, st['now'])
             put(sym['g_xf2_ui_at'], st['now'])
@@ -5501,7 +5504,7 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
         UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR,
     )
     hook_addrs = [
-        0xf74, fn_decode, fn_ready, 0x4001b410, 0x4001b5b4, 0x14e8b8,
+        0xf74, fn_decode, fn_ready, 0x4001b410, 0x9155c, 0x4001b5b4, 0x14e8b8,
         0x1207d4, 0x4001b400, 0x4001da50, 0x4001b4f0, 0x20c88, ev_sig,
         ev_wait, 0x1204f8,
     ]
@@ -5811,7 +5814,7 @@ def repo053_track_end_crossfade_and_detail_crumbs():
         cpu.mem_write(fn_eof, struct.pack('<I', 0xe12fff1e))
         cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
 
-        ev_sig, ev_wait = 0x550200, 0x550220
+        ev_sig, ev_wait = 0x552200, 0x552220
         ev_vt, ev_obj = 0x550240, 0x550260
         put(ev_sig, 0xe12fff1e); put(ev_wait, 0xe12fff1e)
         put(ev_vt, ev_sig - ev_vt); put(ev_obj, ev_vt)
@@ -5821,7 +5824,7 @@ def repo053_track_end_crossfade_and_detail_crumbs():
         put(queue + 0x1fc0, 1)
 
         for a in (0x642b8, 0x111f48, 0x14e8b8, 0x1207d4, 0x20c10, 0x133be8,
-                  0x1204f8, 0x4001b410, 0x4001da50, 0x4001b4f0, 0x4001b400,
+                  0x1204f8, 0x4001b410, 0x9155c, 0x4001da50, 0x4001b4f0, 0x4001b400,
                   0x4001b470, 0x4001b5b4, 0x20c88, 0x15137c, 0x151384, 0x10ca64,
                   0x123dc8, 0x4001b4b0):
             put(a, 0xe12fff1e)
@@ -5919,7 +5922,7 @@ def repo053_track_end_crossfade_and_detail_crumbs():
                 uc.reg_write(UC_ARM_REG_R0, rdy)
             elif addr == fn_eof:
                 uc.reg_write(UC_ARM_REG_R0, 1 if (st['frames_left'] == 0 and not st['in_flight']) else 0)
-            elif addr == 0x4001b410:  # IRAM_YIELD
+            elif addr in (0x4001b410, 0x9155c):  # IRAM_YIELD
                 st['now'] += 2500
                 put(timer, st['now'])
                 put(sym['g_xf2_ui_at'], st['now'])
@@ -5966,7 +5969,7 @@ def repo053_track_end_crossfade_and_detail_crumbs():
             UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR,
         )
         hook_addrs = [
-            0xf74, fn_decode, fn_ready, fn_eof, 0x4001b410, 0x4001b5b4, 0x14e8b8,
+            0xf74, fn_decode, fn_ready, fn_eof, 0x4001b410, 0x9155c, 0x4001b5b4, 0x14e8b8,
             0x1207d4, 0x4001b400, 0x4001da50, 0x4001b4f0, 0x20c88, ev_sig,
             ev_wait, 0x1204f8,
         ]
@@ -6221,7 +6224,7 @@ def repo055_start_replay_and_decode_exit_tag():
     pool = 0x550000
     slots_meta = 0x550400
     slot_data = 0x560000
-    ev_sig, ev_wait = 0x550200, 0x550220
+    ev_sig, ev_wait = 0x552200, 0x552220
     ev_vt, ev_obj = 0x550240, 0x550260
     ui_mbox = 0x550300
     ui_ev = 0x550340
@@ -6252,7 +6255,7 @@ def repo055_start_replay_and_decode_exit_tag():
     for a in (fn_decode, fn_ready, fn_eof, ev_sig, ev_wait):
         put(a, 0xe12fff1e)
     for a in (0x642b8, 0x111f48, 0x14e8b8, 0x1207d4, 0x20c10, 0x133be8,
-              0x4001b410, 0x4001b5b4, 0x4001b400, 0x4001da50, 0x4001b4f0,
+              0x4001b410, 0x9155c, 0x4001b5b4, 0x4001b400, 0x4001da50, 0x4001b4f0,
               0x20c88, 0x1204f8, 0x143c80, 0x9a908, 0x7727c, 0x123dc8, 0x4001b4b0):
         put(a, 0xe12fff1e)
     put(0x111f48, 0xe3a00001); put(0x111f48 + 4, 0xe12fff1e)
@@ -6378,7 +6381,7 @@ def repo055_start_replay_and_decode_exit_tag():
                 uc.reg_write(UC_ARM_REG_R0, 0)
         elif addr == fn_eof:
             uc.reg_write(UC_ARM_REG_R0, 0)
-        elif addr == 0x4001b410:
+        elif addr in (0x4001b410, 0x9155c):
             st['now'] += 5_000
             put(timer, st['now'])
             advance_dma()
@@ -6429,7 +6432,7 @@ def repo055_start_replay_and_decode_exit_tag():
         UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR,
     )
     hook_addrs = [
-        0xf74, 0x111f48, fn_decode, fn_ready, fn_eof, 0x4001b410, 0x4001b5b4,
+        0xf74, 0x111f48, fn_decode, fn_ready, fn_eof, 0x4001b410, 0x9155c, 0x4001b5b4,
         0x14e8b8, 0x4001b400, 0x4001da50, 0x4001b4f0, 0x20c88, ev_sig, ev_wait, 0x1204f8,
     ]
     hooks = [cpu.hook_add(UC_HOOK_CODE, h55, begin=a, end=a) for a in hook_addrs]
@@ -6494,7 +6497,7 @@ def repo055_start_replay_and_decode_exit_tag():
                 cpu.emu_start(sym['xf2_supervise'] | 1, stop, count=40000)
             # Capture mid-playback XF2D snapshot once > 0.35 s into playback
             if st['mid_diag_tag'] is None and st['now'] >= t0 + 350_000 and not st['mbox_wedged']:
-                out_len_ptr = 0x95f000
+                out_len_ptr = 0x550980
                 cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
                 cpu.reg_write(UC_ARM_REG_SP, 0xe80000)
                 cpu.reg_write(UC_ARM_REG_LR, stop)
@@ -6503,7 +6506,7 @@ def repo055_start_replay_and_decode_exit_tag():
                 dptr = cpu.reg_read(UC_ARM_REG_R0)
                 dlen = read(out_len_ptr)
                 raw = bytes(cpu.mem_read(dptr, dlen))
-                if dlen >= 452:
+                if dlen >= 460:
                     st['mid_diag_tag'] = struct.unpack_from('<I', raw, 448)[0]
                 else:
                     st['mid_diag_tag'] = -1
@@ -6524,6 +6527,670 @@ def repo055_start_replay_and_decode_exit_tag():
         f'REPO-055 FAIL: XF2D v7 decode_exit_tag missing or zero ({st["mid_diag_tag"]})')
     print(f'PASS REPO-055: native start replay with 50 ms UI ticks (frames={frames}, iters={iters}, '
           f'commits={commits}, ui_mbox_calls=0, underruns=0, decode_exit_tag={st["mid_diag_tag"]})')
+
+
+def repo057_usb_priority_and_wait_loop_check():
+    """REPO-057: Real OSOS priority model (TPCMQUEUE=6, AAC/AudioEngine=7, USBHandler=10,
+    USB MSC=51, UI=51) enforcing USB progress <= 100 ms across:
+      1) run5v sequence (native play + 3 scrubs at 1.1 s + post-seek decode);
+      2) full 32-slot DMA pool (pool_wait=1);
+      3) EOF drain (!producing && a->eof, TPCMQUEUE prio 6 in xf2_worker_acquire);
+      4) eligible 88,200-frame crossfade into Track B;
+      5) XF2D v8 (usb_progress_at, spin_loop_id) and XF_USB (4) REBT detail crumb.
+    Distinguishes IRAM_YIELD (0x4001b410: PROC_SLEEP resuming same task, starving prio 51)
+    from OS_TaskSleep (0x9155c: real OSOS sleep blocking caller so prio 51 USB/UI run).
+    Must FAIL on 6a60d5d (cade7f32) and PASS after REPO-057 fix.
+    """
+    import importlib.util
+    from unicorn.arm_const import (
+        UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+        UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+        UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
+        UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC,
+        UC_ARM_REG_CPSR,
+    )
+    _root = Path(__file__).resolve().parents[2]
+    if str(_root / 'tools/mini') not in sys.path:
+        sys.path.insert(0, str(_root / 'tools/mini'))
+    spec_a = importlib.util.spec_from_file_location('mini_xf2_arm', _root / 'tools/mini/mini_xf2_arm.py')
+    arm_mod = importlib.util.module_from_spec(spec_a)
+    spec_a.loader.exec_module(arm_mod)
+    spec_d = importlib.util.spec_from_file_location('mini_xf2_diag', _root / 'tools/mini/mini_xf2_diag.py')
+    diag_mod = importlib.util.module_from_spec(spec_d)
+    spec_d.loader.exec_module(diag_mod)
+
+    # Real OSOS task priorities (lower number = higher priority, verified from image.osos.bin):
+    PRIO_TPCMQUEUE = 6
+    PRIO_AUDIO = 7      # mp4_aacdec_sync / AudioEngine CPU work
+    PRIO_USB_MSC = 51   # USB MSC SCSI command handler (hook_scsi_exec)
+    PRIO_UI = 51        # EventManager / WindowManager / MP3ExampleTask (hook_ui_receive)
+    MAX_USB_GAP_US = 100_000
+
+    reload_os(0)
+    stop = 0x1c0000
+    put(stop, 0xe1a00000)
+
+    ev_sig, ev_wait = 0x552200, 0x552220
+    aac_vt = 0x2398c
+    fn_decode = aac_vt + read(aac_vt + 0x0c)
+    fn_ready = aac_vt + read(aac_vt + 0x10)
+    fn_eof = aac_vt + read(aac_vt + 0x14)
+    fn_fb = aac_vt + read(aac_vt + 0x20)
+    put(fn_fb, 0xe3a00a01)
+    put(fn_fb + 4, 0xe12fff1e)  # 4096 bytes/frame
+    for a in (0x642b8, 0xd1308, 0xd135c, 0x10ca64, 0x11a474, 0x1456b4, 0x1204f8,
+              0x143c80, 0x14e8b8, 0x14eb78, 0x109f8c, 0x1207d4, 0x20c88, 0x20c10,
+              0x111f48, 0x112d98, 0x112e9c, 0xddef0, 0x4001b410, 0x9155c, 0x4001b5b4,
+              0x4001b400, 0x4001da50, 0x4001b4f0, 0x4001b408, 0x14658c, 0x10d660,
+              0x133be8, 0x944, 0xf74, 0x78f8c, 0x9a908, 0x7727c, 0x123dc8, 0x4001b4b0,
+              ev_sig, ev_wait, fn_decode, fn_ready, fn_eof):
+        put(a, 0xe12fff1e)
+
+    # Boot & arm XF2
+    t0 = 60_000_000
+    put(0x60000000, 0x55)
+    put(0x60005010, t0)
+    put(0x60004020, 1)
+    put(0x6000402c, 0)
+    put(0x60005000, 0x80000000)
+    put(0x6000d03c, 8)
+    put(0x4001ff34, 0)
+    put(sym['xf2_watch_line'] + 0x10000000 + 8, t0 | 1)
+    cpu.mem_write(sym['g_xf2_ui_menu_up'], b'\x01')
+    cpu.mem_write(sym['g_xf2_host_state'], b'\x01')
+    put(sym['g_boot_inited'], 0xcafebabe)
+    put(sym['g_xf2_ctl'], 1)  # policy = XFADE2 on
+
+    # Engine, TPCMQUEUE, pool, codec, arena, scratch
+    eng = 0x520000
+    codec = 0x530000
+    q = 0x540000
+    pool = 0x550000
+    slots_arr = 0x550400
+    pcm_pool_base = 0x560000
+    scratch = 0x400000
+    arena = 0x700000
+    ui_mbox = 0x552300
+    ui_ev = 0x552340
+    scsi_cmd = 0x552380
+    scsi_lun = 0x5523c0
+    cpu.mem_write(eng, bytes(0xa000))
+    cpu.mem_write(codec, bytes(0x3000))
+    cpu.mem_write(q, bytes(0x2400))
+    cpu.mem_write(pool, bytes(0x1000))
+
+    put(eng + 0x2e80, q)
+    put(eng + 0x2e40, 44100)
+    cpu.mem_write(eng + 0x2e48, bytes([2, 16]))
+    put(eng + 0x90c8, 4096)
+    put(eng + 0x1310, 1)  # no pending msg
+    put(eng + 0x1940, 0)
+    put(eng + 0x1954, 0)
+    put(eng + 0x28, 0)
+    cpu.mem_write(eng + 0x2994, b'\x00')
+    cpu.mem_write(eng + 0x1740, b'1001\x00')
+    put(sym['g_audio_engine'], eng)
+    put(sym['g_last_engine'], eng)
+    put(sym['g_scratch_buf'], scratch)
+    put(sym['g_xf2_arena'], arena)
+    put(sym['g_last_menu_mask'], 1 << 9)  # MENU_BIT_CROSSFADE
+    put(sym['g_has_next_track'], 1)
+    put(sym['g_xfade_next_ok'], 1)
+
+    put(q + 0x18, 1)
+    cpu.mem_write(q + 0x69, b'\x00')
+    put(q + 0x5c, eng)
+    put(q + 0x60, pool)
+    put(q + 0x6c, 0x1111)
+    put(q + 0x1f7c, 0x552260)
+    put(0x552260, 0x552240)
+    put(0x552240, ev_sig - 0x552240)
+    put(q + 0x1fc0, 1)  # empty
+    put(pool + 0x1c, 32)
+    put(pool + 0x2c, 8192)
+    put(pool + 0x30, slots_arr)
+    for i in range(32):
+        put(slots_arr + 16 * i + 8, 0)
+
+    put(codec, aac_vt)
+    put(codec + 0x2cd4, 0)
+    put(codec + 0x2d14, 0)
+
+    # Gapless entry for Track A (192.36 s = 8,483,076 frames) & Track B (30 s)
+    entry_a = 0x550800
+    put(entry_a + 0, 1001)
+    put(entry_a + 4, 2112)      # pregap
+    put(entry_a + 8, 8483076)   # samplecount
+    put(entry_a + 12, 0)
+    put(entry_a + 16, 1001)
+    put(sym['g_mfil_cache'], 1001)
+
+    # Host timer for hook_ui_receive
+    put(sym['g_host_timer'] + 36, ui_mbox)
+    cpu.mem_write(sym['g_host_tick'], b'\x01')
+    # SCSI command: F7 42 XF2D (read-only diag poll, same as diag-cade7f32)
+    cpu.mem_write(scsi_cmd, bytes(12) + b'\xf7BXF2D' + bytes(16))
+
+    # Arm via xf2_host_try_arm
+    put(sym['g_xf2_host_boot_failed'], 0)
+    cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+    cpu.reg_write(UC_ARM_REG_SP, 0xe80000)
+    cpu.reg_write(UC_ARM_REG_LR, stop)
+    # Minimal arm without malloc: directly start watch and set ARMED
+    cpu.emu_start(sym['xf2_watch_start'] | 1, stop, count=20000)
+    cpu.mem_write(sym['g_xf2_host_state'], b'\x02')
+    put(sym['g_xf2_arena'], arena)
+    put(sym['g_xf2_ctl'] + 4, 1)  # enabled
+    put(sym['g_xf2_ctl'] + 12, 32768)
+    put(sym['g_xf2_decode_at'], t0)
+    put(sym['g_xf2_worker_at'], t0)
+    put(sym['g_xf2_ui_at'], t0)
+
+    # Shared simulation state
+    st = {
+        'now': t0,
+        'phase': 'run5v',
+        'rebt': 0,
+        'pool_ready': 0,
+        'pool_force_full': False,
+        'dma_next_retire': 0,
+        'underruns': 0,
+        'flight_ready_at': 0,
+        'eof_flag': 0,
+        'track_frames': 0,
+        'track_limit': 10000,
+        'seek_queue': [t0 + 1_100_000, t0 + 2_200_000, t0 + 3_300_000],
+        'seek_idx': 0,
+        'seek_pending': False,
+        'seek_target_ms': 0,
+        'worker_woken': False,
+        'worker_sleeping': True,
+        'worker_yield_sleep': False,
+        'prod_yield_sleep': False,
+        'prod_yield_iram': False,
+        'usb_req_pending': False,
+        'usb_req_at': t0,
+        'next_usb_req': t0 + 50_000,
+        'last_usb_done': t0,
+        'max_usb_gap': {'run5v': 0, 'full_pool': 0, 'eof_drain': 0, 'fade': 0},
+        'usb_completions': {'run5v': 0, 'full_pool': 0, 'eof_drain': 0, 'fade': 0},
+        'next_ui': t0 + 50_000,
+        'next_sup': t0 + 50_000,
+        'seen_os_sleep': 0,
+        'seen_iram_yield': 0,
+        'seen_spin_loops': set(),
+        'cur_task_prio': PRIO_AUDIO,
+    }
+
+    def sync_pool():
+        rdy = 32 if st['pool_force_full'] else st['pool_ready']
+        for i in range(32):
+            put(slots_arr + 16 * i + 8, 9 if i < rdy else 0)
+
+    def advance_time(us):
+        st['now'] += us
+        put(0x60005010, st['now'])
+        # DMA retire every 23.22 ms when DMA is started & not paused
+        if read(eng + 0x1940) and not read(eng + 0x28):
+            if st['dma_next_retire'] == 0:
+                st['dma_next_retire'] = st['now'] + 23_220
+            while st['now'] >= st['dma_next_retire']:
+                st['dma_next_retire'] += 23_220
+                if st['pool_ready'] > 0:
+                    st['pool_ready'] -= 1
+                    # Advance XF2_DMA_DIAG[0] (retire count) & [1] (last retire us)
+                    dd = sym['g_xf2_dma_diag'] | 0x10000000
+                    put(dd, read(dd) + 1)
+                    put(dd + 4, st['now'])
+                else:
+                    st['underruns'] += 1
+                sync_pool()
+        # Periodic USB request arrival (every 50 ms)
+        if not st['usb_req_pending'] and st['now'] >= st['next_usb_req']:
+            st['usb_req_pending'] = True
+            st['usb_req_at'] = st['now']
+            st['next_usb_req'] = st['now'] + 50_000
+            # USB MSC (prio 51) enters hook_scsi_exec preamble and is preempted if prio < 51 is busy
+            put(sym['g_xf2_usb_at'], st['now'])
+            put(sym['g_xf2_usb_busy'], 1)
+        # Track max USB gap in current phase
+        gap = st['now'] - st['last_usb_done']
+        if gap > st['max_usb_gap'][st['phase']]:
+            st['max_usb_gap'][st['phase']] = gap
+        # 50 ms TIMER1 supervisor IRQ (highest priority: hardware IRQ)
+        if st['now'] >= st['next_sup'] and not st['rebt']:
+            st['next_sup'] = st['now'] + 50_000
+            saved = [cpu.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                     UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+                     UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12,
+                     UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR)]
+            cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+            cpu.reg_write(UC_ARM_REG_SP, 0xe90000)
+            cpu.reg_write(UC_ARM_REG_LR, stop)
+            cpu.emu_start(sym['xf2_supervise'] | 1, stop, count=40000)
+            for r, v in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                     UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+                     UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12,
+                     UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR), saved):
+                cpu.reg_write(r, v)
+
+    def run_low_prio_tasks():
+        """Run lower-priority CPU tasks (USB MSC prio 51, UI prio 51) ONLY when no
+        higher-priority task (TPCMQUEUE prio 6 or AudioEngine/AAC prio 7) is runnable."""
+        if st['rebt']:
+            return
+        if st['usb_req_pending']:
+            saved = [cpu.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                     UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+                     UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12,
+                     UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR)]
+            st['cur_task_prio'] = PRIO_USB_MSC
+            cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+            cpu.reg_write(UC_ARM_REG_SP, 0xea0000)
+            cpu.reg_write(UC_ARM_REG_LR, stop)
+            cpu.reg_write(UC_ARM_REG_R0, scsi_lun)
+            cpu.reg_write(UC_ARM_REG_R1, scsi_cmd)
+            cpu.emu_start(sym['hook_scsi_exec'], stop, count=50000)
+            st['usb_req_pending'] = False
+            st['last_usb_done'] = st['now']
+            st['usb_completions'][st['phase']] += 1
+            for r, v in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                     UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+                     UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12,
+                     UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR), saved):
+                cpu.reg_write(r, v)
+        if st['now'] >= st['next_ui'] and not st['rebt']:
+            st['next_ui'] = st['now'] + 50_000
+            saved = [cpu.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                     UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+                     UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12,
+                     UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR)]
+            st['cur_task_prio'] = PRIO_UI
+            cpu.mem_write(sym['g_host_tick'], b'\x01')
+            cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+            cpu.reg_write(UC_ARM_REG_SP, 0xeb0000)
+            cpu.reg_write(UC_ARM_REG_LR, stop)
+            cpu.reg_write(UC_ARM_REG_R0, ui_mbox)
+            cpu.reg_write(UC_ARM_REG_R1, ui_ev)
+            cpu.reg_write(UC_ARM_REG_R2, 0)
+            cpu.emu_start(sym['hook_ui_receive'], stop, count=40000)
+            for r, v in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                     UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+                     UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12,
+                     UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR), saved):
+                cpu.reg_write(r, v)
+
+    def hook_fn(uc, addr, size, ud):
+        if addr == 0x944:
+            uc.reg_write(UC_ARM_REG_R0, 0x4001ff00 + uc.reg_read(UC_ARM_REG_R0))
+        elif addr == 0xf74:
+            st['rebt'] = read(0x4001ff34) or 0xdead
+            uc.emu_stop()
+        elif addr == 0x111f48:
+            put(q + 0x1fc0, 0)
+            st['worker_woken'] = True
+            uc.reg_write(UC_ARM_REG_R0, 1)
+        elif addr == ev_sig:
+            st['worker_woken'] = True
+        elif addr == 0x4001da50:  # IRAM_PCMQ_ACQUIRE
+            out_ptr = uc.reg_read(UC_ARM_REG_R1)
+            if st['pool_force_full'] or st['pool_ready'] >= 32:
+                put(out_ptr, 0)
+            else:
+                put(out_ptr, pcm_pool_base + (st['pool_ready'] & 31) * 4096)
+        elif addr == 0x4001b4f0:  # IRAM_PCMQ_COMMIT
+            st['pool_ready'] = min(32, st['pool_ready'] + 1)
+            sync_pool()
+        elif addr == 0x20c88:
+            out_ptr = uc.reg_read(UC_ARM_REG_R1)
+            put(out_ptr, pcm_pool_base)
+        elif addr == 0x20c10:
+            uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x4001b400:  # IRAM_PCMQ_START
+            st['dma_next_retire'] = st['now'] + 23_220
+        elif addr == 0x4001b408:  # IRAM_PCMQ_RESUME
+            st['dma_next_retire'] = st['now'] + 23_220
+        elif addr == 0x14e8b8:  # STOCK_PCMQ_FLUSH
+            st['pool_ready'] = 0
+            st['dma_next_retire'] = 0
+            sync_pool()
+        elif addr == 0x109f8c:  # STOCK_PCMQ_IS_EMPTY
+            uc.reg_write(UC_ARM_REG_R0, 1 if st['pool_ready'] == 0 else 0)
+        elif addr == 0x1207d4:
+            put(eng + 0x1954, 0)
+        elif addr == 0x14658c:  # STOCK_CHECK_PENDING
+            uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x4001b5b4:  # IRAM_POLL_MSG
+            if st['seek_pending']:
+                st['seek_pending'] = False
+                put(eng + 0x1310, 1)
+                cpu.mem_write(eng + 0x1314, bytes([5]))
+                put(eng + 0x131c, st['seek_target_ms'])
+                put(codec + 0x2cd4, (st['seek_target_ms'] * 44100 // 1000) // 1024)
+            uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == fn_decode:
+            st['flight_ready_at'] = st['now'] + 10_000  # 10 ms AAC decode on CPU prio 7
+            uc.reg_write(UC_ARM_REG_R0, 1)
+        elif addr == fn_ready:
+            if st['now'] >= st['flight_ready_at']:
+                st['track_frames'] += 1
+                if st['track_frames'] >= st['track_limit']:
+                    st['eof_flag'] = 1
+                uc.reg_write(UC_ARM_REG_R0, 1)
+            else:
+                uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == fn_eof:
+            uc.reg_write(UC_ARM_REG_R0, st['eof_flag'])
+        elif addr == 0x4001b410:
+            # REAL PP5020 IRAM_YIELD: halts CPU (PROC_SLEEP) and resumes the SAME task!
+            # Does NOT invoke the OSOS scheduler -> NEVER runs lower-priority USB/UI!
+            st['seen_iram_yield'] += 1
+            if st['cur_task_prio'] == PRIO_TPCMQUEUE:
+                st['worker_yield_sleep'] = False
+                advance_time(10_000)
+                uc.emu_stop()
+            else:
+                st['prod_yield_iram'] = True
+                st['prod_yield_sleep'] = False
+                advance_time(10_000)
+                uc.emu_stop()
+        elif addr == 0x9155c:
+            # REAL OSOS OS_TaskSleep(0, ticks): blocks caller in OSOS for ticks * 10 ms,
+            # allowing lower-priority tasks (USB MSC prio 51, UI prio 51) to run!
+            ticks = max(1, uc.reg_read(UC_ARM_REG_R1))
+            st['seen_os_sleep'] += 1
+            if 'g_xf2_prod_diag' in sym:
+                pd_uc = sym['g_xf2_prod_diag'] | 0x10000000
+                # spin_loop_id is last field of xf2_prod_diag_t (offset 84)
+                st['seen_spin_loops'].add(read(pd_uc + 84))
+            if st['cur_task_prio'] == PRIO_TPCMQUEUE:
+                st['worker_yield_sleep'] = True
+            else:
+                st['prod_yield_sleep'] = True
+                st['prod_yield_iram'] = False
+            uc.emu_stop()
+
+    hook_addrs = (0x944, 0xf74, 0x111f48, ev_sig, 0x4001da50, 0x4001b4f0, 0x20c88, 0x20c10,
+                  0x4001b400, 0x4001b408, 0x14e8b8, 0x109f8c, 0x1207d4, 0x14658c, 0x4001b5b4,
+                  fn_decode, fn_ready, fn_eof, 0x4001b410, 0x9155c)
+    hooks = [cpu.hook_add(UC_HOOK_CODE, hook_fn, begin=a, end=a) for a in hook_addrs]
+
+    def run_worker_once():
+        """Run one TPCMQUEUE (prio 6) iteration. Returns True if worker blocked on OS_TaskSleep/mailbox."""
+        if st['rebt']:
+            return True
+        st['cur_task_prio'] = PRIO_TPCMQUEUE
+        st['worker_yield_sleep'] = False
+        cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+        cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
+        cpu.reg_write(UC_ARM_REG_LR, stop)
+        cpu.reg_write(UC_ARM_REG_R0, q)
+        cpu.emu_start(sym['xf2_worker_ready'] | 1, stop, count=50000)
+        if st['rebt']:
+            return True
+        ready = cpu.reg_read(UC_ARM_REG_R0)
+        if not ready:
+            st['worker_sleeping'] = True
+            st['worker_woken'] = False
+            put(q + 0x1fc0, 1)
+            return True  # Blocked on OSOS mailbox 0x151330!
+        st['worker_sleeping'] = False
+        out_slot = 0x550900
+        cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+        cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
+        cpu.reg_write(UC_ARM_REG_LR, stop)
+        cpu.reg_write(UC_ARM_REG_R0, q)
+        cpu.reg_write(UC_ARM_REG_R1, out_slot)
+        cpu.emu_start(sym['xf2_worker_acquire'] | 1, stop, count=50000)
+        if st['rebt']:
+            return True
+        if cpu.reg_read(UC_ARM_REG_PC) != stop:
+            # Stopped inside xf2_worker_acquire on 0x9155c (OS_TaskSleep) or 0x4001b410 (IRAM_YIELD)
+            # Complete the sleep/yield: if OS_TaskSleep (worker_yield_sleep), lower-prio tasks run!
+            if st['worker_yield_sleep']:
+                run_low_prio_tasks()
+                advance_time(10_000)
+                return True
+            else:
+                # IRAM_YIELD on TPCMQUEUE prio 6: CPU halted & resumed TPCMQUEUE, USB/UI STARVED!
+                return False
+        ok = cpu.reg_read(UC_ARM_REG_R0)
+        if not ok:
+            st['worker_sleeping'] = True
+            st['worker_woken'] = False
+            put(q + 0x1fc0, 1)
+            return True
+        # Process + done
+        cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+        cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
+        cpu.reg_write(UC_ARM_REG_LR, stop)
+        cpu.reg_write(UC_ARM_REG_R0, eng)
+        cpu.reg_write(UC_ARM_REG_R1, q + 0x88)
+        cpu.reg_write(UC_ARM_REG_R2, pcm_pool_base)
+        cpu.reg_write(UC_ARM_REG_R3, 4096)
+        cpu.emu_start(sym['hook_xf2_process'], stop, count=80000)
+        cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+        cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
+        cpu.reg_write(UC_ARM_REG_LR, stop)
+        cpu.emu_start(sym['xf2_worker_done'] | 1, stop, count=20000)
+        advance_time(1_500)  # 1.5 ms worker CPU time
+        return False
+
+    try:
+        # ---- Phase 1: run5v sequence (native play + 3 scrubs at 1.1 s + 1.5 s post-scrub) ----
+        # Enter xf2_decode directly
+        decoded_io = 0x550940
+        put(decoded_io, 0)
+        put(decoded_io + 4, 0)
+        prod_sp = 0xec0000
+        # Stack args for xf2_decode(engine, codec, entry, packet=4096, decoded_io, begin=8448, end=...)
+        # Note ARM EABI 8-byte alignment for uint64_t: [sp+0]=decoded_io, [sp+8]=begin, [sp+16]=end.
+        put(prod_sp + 0, decoded_io)
+        put(prod_sp + 4, 0)
+        put(prod_sp + 8, 8448)
+        put(prod_sp + 12, 0)
+        put(prod_sp + 16, 8448 + 8483076 * 4)
+        put(prod_sp + 20, 0)
+        prod_ctx = {
+            UC_ARM_REG_R0: eng, UC_ARM_REG_R1: codec, UC_ARM_REG_R2: entry_a,
+            UC_ARM_REG_R3: 4096, UC_ARM_REG_SP: prod_sp, UC_ARM_REG_LR: stop,
+            UC_ARM_REG_PC: sym['xf2_decode'] | 1, UC_ARM_REG_CPSR: 0x33,
+        }
+        cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+
+        def step_producer():
+            st['cur_task_prio'] = PRIO_AUDIO
+            st['prod_yield_sleep'] = False
+            st['prod_yield_iram'] = False
+            for r, v in prod_ctx.items():
+                cpu.reg_write(r, v)
+            pc = prod_ctx[UC_ARM_REG_PC]
+            thumb = 1 if (prod_ctx[UC_ARM_REG_CPSR] & 0x20) else 0
+            cpu.emu_start(pc | thumb, stop, count=80000)
+            for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+                      UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+                      UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
+                      UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC,
+                      UC_ARM_REG_CPSR):
+                prod_ctx[r] = cpu.reg_read(r)
+            if prod_ctx[UC_ARM_REG_PC] in (0x9155c, 0x4001b410):
+                # Advance past bx lr
+                lr = prod_ctx[UC_ARM_REG_LR]
+                prod_ctx[UC_ARM_REG_PC] = lr & ~1
+                if lr & 1:
+                    prod_ctx[UC_ARM_REG_CPSR] |= 0x20
+                else:
+                    prod_ctx[UC_ARM_REG_CPSR] &= ~0x20
+
+        phase1_end = t0 + 4_800_000
+        while st['now'] < phase1_end and not st['rebt']:
+            # Inject 3 scrubs at 1.1 s, 2.2 s, 3.3 s (run5v sequence)
+            if st['seek_idx'] < len(st['seek_queue']) and st['now'] >= st['seek_queue'][st['seek_idx']]:
+                st['seek_pending'] = True
+                st['seek_target_ms'] = (st['seek_idx'] + 1) * 15_000
+                put(eng + 0x1310, 0)  # pending UI seek msg
+                st['seek_idx'] += 1
+            step_producer()
+            if st['rebt']:
+                break
+            # TPCMQUEUE (prio 6) runs whenever woken
+            while st['worker_woken'] and not st['rebt']:
+                if run_worker_once():
+                    break
+            # Lower-priority USB MSC (51) & UI (51) ONLY run if producer blocked on OS_TaskSleep!
+            if st['prod_yield_sleep']:
+                run_low_prio_tasks()
+                advance_time(10_000)
+            elif not st['prod_yield_iram']:
+                advance_time(1_000)
+
+        assert not st['rebt'], f'REPO-057 FAIL (Phase 1 run5v): REBT cause={st["rebt"]:#x}, max_usb_gap={st["max_usb_gap"]["run5v"]}us'
+        assert st['max_usb_gap']['run5v'] <= MAX_USB_GAP_US, (
+            f'REPO-057 FAIL (Phase 1 run5v): USB MSC (prio 51) starved for {st["max_usb_gap"]["run5v"]/1000:.1f} ms '
+            f'(> 100 ms; os_sleep={st["seen_os_sleep"]}, iram_yield={st["seen_iram_yield"]})')
+
+        # ---- Phase 2: Full 32-slot DMA pool (pool_wait = 1) for 1.0 s ----
+        st['phase'] = 'full_pool'
+        st['pool_ready'] = 32
+        sync_pool()
+        phase2_end = st['now'] + 1_000_000
+        while st['now'] < phase2_end and not st['rebt']:
+            step_producer()
+            while st['worker_woken'] and not st['rebt']:
+                if run_worker_once():
+                    break
+            if st['prod_yield_sleep']:
+                run_low_prio_tasks()
+                advance_time(10_000)
+            elif not st['prod_yield_iram']:
+                advance_time(1_000)
+        assert not st['rebt'], f'REPO-057 FAIL (Phase 2 full_pool): REBT {st["rebt"]:#x}'
+        assert st['max_usb_gap']['full_pool'] <= MAX_USB_GAP_US, (
+            f'REPO-057 FAIL (Phase 2 full_pool): USB starved {st["max_usb_gap"]["full_pool"]/1000:.1f} ms')
+
+        # ---- Phase 3: EOF drain (!producing && a->eof, TPCMQUEUE prio 6 in xf2_worker_acquire) ----
+        # Drive Track A to natural EOF in xf2_decode so XF2_A.sources[reader].eof == 1,
+        # then simulate the 500 ms inter-track Track B open (eng[0x2994]=2, producing=0)
+        # with all 32 DMA slots full so TPCMQUEUE (prio 6) hits xf2_worker_acquire's EOF wait loop.
+        st['phase'] = 'eof_drain'
+        st['eof_flag'] = 1
+        for _ in range(80):
+            if prod_ctx[UC_ARM_REG_PC] == stop or st['rebt']:
+                break
+            step_producer()
+            while st['worker_woken'] and not st['rebt']:
+                if run_worker_once():
+                    break
+            if st['prod_yield_sleep']:
+                run_low_prio_tasks()
+                advance_time(10_000)
+            elif not st['prod_yield_iram']:
+                advance_time(1_000)
+        cpu.mem_write(sym['g_xf2_producing'], b'\x00')
+        cpu.mem_write(eng + 0x2994, b'\x02')  # inter-track Track B open
+        st['pool_force_full'] = True
+        sync_pool()
+        phase3_end = st['now'] + 500_000
+        while st['now'] < phase3_end and not st['rebt']:
+            st['pool_force_full'] = (st['pool_ready'] >= 32)
+            blocked = run_worker_once()
+            if not blocked:
+                # Worker spun on IRAM_YIELD without yielding OSOS -> USB starved!
+                pass
+            if st['now'] >= phase3_end:
+                break
+        st['pool_force_full'] = False
+        sync_pool()
+        assert not st['rebt'], f'REPO-057 FAIL (Phase 3 eof_drain): REBT {st["rebt"]:#x}'
+        assert st['max_usb_gap']['eof_drain'] <= MAX_USB_GAP_US, (
+            f'REPO-057 FAIL (Phase 3 eof_drain): TPCMQUEUE (prio 6) starved USB for '
+            f'{st["max_usb_gap"]["eof_drain"]/1000:.1f} ms during EOF drain')
+
+        # ---- Phase 4: Eligible 88,200-frame fade into Track B ----
+        st['phase'] = 'fade'
+        cpu.mem_write(eng + 0x2994, b'\x00')
+        cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+        # Re-enter xf2_decode for Track B (successor=1, eligible=1) and run 1.2 s through the fade
+        st['eof_flag'] = 0
+        st['track_frames'] = 0
+        st['track_limit'] = 10000
+        put(decoded_io, 0)
+        put(decoded_io + 4, 0)
+        put(prod_sp + 0, decoded_io)
+        put(prod_sp + 4, 0)
+        put(prod_sp + 8, 8448)
+        put(prod_sp + 12, 0)
+        put(prod_sp + 16, 8448 + 8483076 * 4)
+        put(prod_sp + 20, 0)
+        prod_ctx = {
+            UC_ARM_REG_R0: eng, UC_ARM_REG_R1: codec, UC_ARM_REG_R2: entry_a,
+            UC_ARM_REG_R3: 4096, UC_ARM_REG_SP: prod_sp, UC_ARM_REG_LR: stop,
+            UC_ARM_REG_PC: sym['xf2_decode'] | 1, UC_ARM_REG_CPSR: 0x33,
+        }
+        phase4_end = st['now'] + 1_200_000
+        while st['now'] < phase4_end and not st['rebt']:
+            step_producer()
+            while st['worker_woken'] and not st['rebt']:
+                if run_worker_once():
+                    break
+            if st['prod_yield_sleep']:
+                run_low_prio_tasks()
+                advance_time(10_000)
+            elif not st['prod_yield_iram']:
+                advance_time(1_000)
+        assert not st['rebt'], f'REPO-057 FAIL (Phase 4 fade): REBT {st["rebt"]:#x}'
+        assert st['max_usb_gap']['fade'] <= MAX_USB_GAP_US, (
+            f'REPO-057 FAIL (Phase 4 fade): USB starved {st["max_usb_gap"]["fade"]/1000:.1f} ms')
+
+        # ---- Phase 5: XF2D v8 (usb_progress_at, spin_loop_id) & XF_USB REBT crumb ----
+        out_len_ptr = 0x550980
+        pd_uc = sym['g_xf2_prod_diag'] | 0x10000000
+        put(pd_uc + 84, 1)  # XF2_LOOP_WORKER_ACQUIRE
+        cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+        cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
+        cpu.reg_write(UC_ARM_REG_LR, stop)
+        cpu.reg_write(UC_ARM_REG_R0, out_len_ptr)
+        cpu.emu_start(sym['xf2_diag_snapshot'] | 1, stop, count=40000)
+        dptr = cpu.reg_read(UC_ARM_REG_R0)
+        dlen = read(out_len_ptr)
+        snap = diag_mod.decode_diag(bytes(cpu.mem_read(dptr, dlen)))
+        assert snap['version'] == 8 and snap['size'] == 460, f'bad XF2D v8: {snap["version"]}/{snap["size"]}'
+        assert snap['usb_progress_at'] > t0, f'usb_progress_at not updated: {snap["usb_progress_at"]}'
+        assert snap['spin_loop_id'] == 1 and snap['spin_loop_name'] == 'worker_acquire', (
+            f'bad spin_loop_id in XF2D: {snap["spin_loop_id"]}/{snap["spin_loop_name"]}')
+
+        # Trigger XF_USB (4) REBT with spin_loop_id=1 and verify 10-word detail crumb
+        expected_usb_prog = snap['usb_progress_at']
+        put(sym['g_xf2_usb_busy'], 1)
+        put(sym['g_xf2_usb_at'], st['now'])
+        put(0x60005010, st['now'] + 3_100_000)
+        put(sym['g_xf2_tick'], st['now'])
+        st['rebt'] = 0
+        cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+        cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
+        cpu.reg_write(UC_ARM_REG_LR, stop)
+        cpu.emu_start(sym['xf2_supervise'] | 1, stop, count=40000)
+        assert (st['rebt'] & 0xff) == 4, f'expected XF_USB (4) REBT, got {st["rebt"]:#x}'
+        words = tuple(read(0x4001ff38 + 4 * i) for i in range(10))
+        det = arm_mod.decode_fault_detail(words)
+        assert det is not None and det['cause'] == 4, f'bad XF_USB detail: {det}'
+        assert det['spin_loop_id'] == 1 and det['spin_loop_name'] == 'worker_acquire', (
+            f'bad XF_USB crumb spin_loop: {det}')
+        assert det['usb_progress_at'] == expected_usb_prog, (
+            f'bad XF_USB crumb usb_progress_at: {det["usb_progress_at"]} != {expected_usb_prog}')
+    finally:
+        for h in hooks:
+            cpu.hook_del(h)
+
+    print(
+        f'PASS REPO-057: OSOS priority USB progress <= 100 ms '
+        f'(gaps_ms={{run5v:{st["max_usb_gap"]["run5v"]/1000:.1f}, '
+        f'full_pool:{st["max_usb_gap"]["full_pool"]/1000:.1f}, '
+        f'eof_drain:{st["max_usb_gap"]["eof_drain"]/1000:.1f}, '
+        f'fade:{st["max_usb_gap"]["fade"]/1000:.1f}}}, '
+        f'os_sleep={st["seen_os_sleep"]}, iram_yield={st["seen_iram_yield"]}, '
+        f'underruns={st["underruns"]}, loops={sorted(st["seen_spin_loops"])})'
+    )
 
 
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
@@ -6549,3 +7216,4 @@ if not baseline:
     repo051_scrub_168s_audio_watch_and_dead_dsar()
     repo053_track_end_crossfade_and_detail_crumbs()
     repo055_start_replay_and_decode_exit_tag()
+    repo057_usb_priority_and_wait_loop_check()

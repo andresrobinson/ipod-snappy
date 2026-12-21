@@ -106,7 +106,8 @@ def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
         }
     path = info & 0xFF
     stage = (info >> 8) & 0xFF
-    open_step = (info >> 16) & 0xFF
+    open_step = (info >> 16) & 0xF
+    spin_loop_id = (info >> 20) & 0xF
     flags = (info >> 24) & 0xFF
     wr = words[7]
     path_names = {
@@ -114,12 +115,28 @@ def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
         0x07: {1: "worker_acquire", 2: "supervise"},
         0x02: {1: "stock_loop", 2: "native_supervise"},
     }
-    return {
+    spin_names = {
+        0: "none",
+        1: "worker_acquire",
+        2: "quiesce",
+        3: "cancel_flush",
+        4: "format_wait",
+        5: "gain_wait",
+        6: "source_wait",
+        7: "decode_flight",
+        8: "decode_idle",
+        9: "decode_tail",
+        10: "drain",
+        11: "usb_pace",
+    }
+    out_det = {
         "cause": cause,
         "path": path,
         "path_name": path_names.get(cause, {}).get(path, f"path_{path}"),
         "stage": stage,
         "open_step": open_step,
+        "spin_loop_id": spin_loop_id,
+        "spin_loop_name": spin_names.get(spin_loop_id, f"loop_{spin_loop_id}"),
         "eligible": flags & 1,
         "decided": (flags >> 1) & 1,
         "fading": (flags >> 2) & 1,
@@ -138,6 +155,9 @@ def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
         "dma_commits": words[8],
         "decode_at": words[9],
     }
+    if cause == 0x04:
+        out_det["usb_progress_at"] = words[6]
+    return out_det
 
 
 def read_status(sg: str, *, timeout_ms=5000) -> dict:

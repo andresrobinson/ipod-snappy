@@ -14,8 +14,8 @@ import ipod_ctl as c  # noqa: E402
 
 SERIAL = c.MINI_SERIAL
 MAGIC = 0x58463244  # "XF2D"
-VERSION = 7
-DIAG_WORDS = 113
+VERSION = 8
+DIAG_WORDS = 115
 DIAG_SIZE = DIAG_WORDS * 4
 PLAY_TAG = 0x58465000
 FAULT_TAG = 0x5846E000
@@ -48,6 +48,21 @@ WAIT_REASON_NAMES = {
     5: "tail_drain",
     6: "idle_other",
     7: "pool",
+    8: "usb_pace",
+}
+SPIN_LOOP_NAMES = {
+    0: "none",
+    1: "worker_acquire",
+    2: "quiesce",
+    3: "cancel_flush",
+    4: "format_wait",
+    5: "gain_wait",
+    6: "source_wait",
+    7: "decode_flight",
+    8: "decode_idle",
+    9: "decode_tail",
+    10: "drain",
+    11: "usb_pace",
 }
 DECLINE_NAMES = {
     0: "none",
@@ -84,7 +99,7 @@ def vendor42(tag: bytes) -> bytes:
 
 
 def decode_diag(raw: bytes) -> dict:
-    """Decode a 452-byte F7 42 XF2D v7 snapshot into a structured dict."""
+    """Decode a 460-byte F7 42 XF2D v8 snapshot into a structured dict."""
     if len(raw) < DIAG_SIZE:
         raise RuntimeError(f"truncated XF2D snapshot ({len(raw)} bytes, expected {DIAG_SIZE})")
     w = struct.unpack_from(f"<{DIAG_WORDS}I", raw)
@@ -257,6 +272,10 @@ def decode_diag(raw: bytes) -> dict:
         "decode_exit_tag_name": DECODE_EXIT_TAG_NAMES.get(
             w[112], f"unknown({w[112]})"
         ),
+        # USB last-progress timestamp & active XF2 spin-loop id (v8)
+        "usb_progress_at": w[113],
+        "spin_loop_id": w[114],
+        "spin_loop_name": SPIN_LOOP_NAMES.get(w[114], f"unknown({w[114]})"),
     }
 
 

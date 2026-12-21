@@ -102,7 +102,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_host_poll_ui_ready(voi
 #endif
 }
 
-static void xf2_host_schedule_ui_ready(void) {
+static void __attribute__((target("thumb"),noinline)) xf2_host_schedule_ui_ready(void) {
 #ifdef PATCH_XFADE2_FAILSAFE
     xf2_count(&g_xf2_schedules);
     if (g_xf2_ui_menu_up != 0u || g_xf2_ui_ready_deadline != 0u) {
@@ -180,7 +180,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_host_try_arm(void) {
 #endif
 }
 
-static void xf2_host_scsi_arm(void) {
+static void __attribute__((target("thumb"),noinline)) xf2_host_scsi_arm(void) {
     xf2_count(&g_arm_received);
     if (g_xf2_disarming) { g_xf2_host_scsi_code = XF2_SCSI_XF2_ACTIVE; return; }
     if (g_xf2_host_state == XF2_HOST_ARMED) {

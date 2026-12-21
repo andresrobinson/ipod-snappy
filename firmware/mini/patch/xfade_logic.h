@@ -154,7 +154,11 @@ static const uint16_t xf_lut[65]={
     32137u, 32285u, 32412u, 32521u, 32609u, 32678u, 32728u, 32757u,
     32767u,
 };
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((target("thumb"),noinline)) xf_sine(uint32_t t) {
+#else
 static inline uint32_t xf_sine(uint32_t t) {
+#endif
     uint32_t i,f; if(t>=32768u) return 32767u;
     i=t>>9; f=t&511u; return xf_lut[i]+((xf_lut[i+1]-xf_lut[i])*f>>9);
 }
