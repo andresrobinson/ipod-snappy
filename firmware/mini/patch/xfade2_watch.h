@@ -39,6 +39,7 @@ typedef struct {
     uint32_t polling __attribute__((aligned(32)));
     uint32_t pool_wait __attribute__((aligned(32)));
     uint32_t flush_ack __attribute__((aligned(32)));
+    uint32_t flush_req __attribute__((aligned(32)));
     uint32_t pad[7];
 } __attribute__((aligned(32))) xf2_sync_t;
 static xf2_sync_t g_xf2_sync_raw __attribute__((used,aligned(32)));
@@ -49,6 +50,7 @@ extern volatile xf2_sync_t g_xf2_sync_uc;
 #define g_xf2_polling   (g_xf2_sync_uc.polling)
 #define g_xf2_pool_wait (g_xf2_sync_uc.pool_wait)
 #define g_xf2_flush_ack (g_xf2_sync_uc.flush_ack)
+#define g_xf2_flush_req (g_xf2_sync_uc.flush_req)
 /* Isolate the uncached enable from dirty BSS and cached writers. The
  * loader supplies zero even before force_bss_init. Keep outstanding
  * transactions covered until the final DSAR acknowledgement. */
