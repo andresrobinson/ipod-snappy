@@ -738,7 +738,17 @@ static uint16_t aart_lookup_tr(const uint8_t *tr) {
 /* Hook at 0x0004c688 (replaces bl 0x74b28 in FilterTrack Artist match) and helper for
  * Browse Artist / Hold-Select: returns MHOD 22 (album_artist) when non-empty, else MHOD 4.
  */
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((target("thumb"),noinline)) tr_get_eff_artist_body(
+    const uint8_t *tr, const uint16_t **out_s, uint32_t *out_len);
 uint32_t hook_tr_get_eff_artist(const uint8_t *tr, const uint16_t **out_s, uint32_t *out_len) {
+    return tr_get_eff_artist_body(tr, out_s, out_len);
+}
+static uint32_t __attribute__((target("thumb"),noinline)) tr_get_eff_artist_body(
+    const uint8_t *tr, const uint16_t **out_s, uint32_t *out_len) {
+#else
+uint32_t hook_tr_get_eff_artist(const uint8_t *tr, const uint16_t **out_s, uint32_t *out_len) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && tr != (const uint8_t *)0) {
         uint16_t aid = aart_lookup_tr(tr);
         if (aid >= 1u && aid <= g_aart_cnt) {
@@ -2698,7 +2708,15 @@ static int np_marquee_is_scrolling(const uint8_t *w) {
 /* Hook at 0x00059548 (ScrollingText::Draw text-change reset) & 0x000c92e0 (OnShow):
  * Registers NP widgets and resets all 3 lines to x=0 in lockstep on track change / view show.
  */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) np_scroll_reset_body(uint8_t *w, uint32_t is_pause);
 void hook_np_scroll_reset(uint8_t *w, uint32_t is_pause) {
+    np_scroll_reset_body(w, is_pause);
+}
+static void __attribute__((target("thumb"),noinline)) np_scroll_reset_body(uint8_t *w, uint32_t is_pause) {
+#else
+void hook_np_scroll_reset(uint8_t *w, uint32_t is_pause) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && w != (uint8_t *)0) {
         uint16_t wid = *(const uint16_t *)(w + 0x1cu);
         if (wid >= 0x3320u && wid <= 0x3322u) {
@@ -5148,7 +5166,17 @@ __attribute__((naked)) void hook_browse_end(void) {
 /* Hook at all 3 callers of GetArtistAtIndex (0x0006b820):
  * Serves interned MHOD 22 strings (bit 31 set) for Artists list rendering & SelectArtist.
  */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) get_artist_at_index_body(
+    uint8_t *db, int32_t idx, uint16_t *out_buf);
 int hook_get_artist_at_index(uint8_t *db, int32_t idx, uint16_t *out_buf) {
+    return get_artist_at_index_body(db, idx, out_buf);
+}
+static int __attribute__((target("thumb"),noinline)) get_artist_at_index_body(
+    uint8_t *db, int32_t idx, uint16_t *out_buf) {
+#else
+int hook_get_artist_at_index(uint8_t *db, int32_t idx, uint16_t *out_buf) {
+#endif
 #if defined(PATCH_LOUDNESS) || defined(PATCH_CROSSFADE)
     if (g_boot_inited == 0xCAFEBABEu && db != (uint8_t *)0 &&
         out_buf != (uint16_t *)0 && idx >= 0) {

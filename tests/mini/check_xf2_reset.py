@@ -15,8 +15,16 @@ from unicorn.arm_const import (UC_CPU_ARM_TI925T, UC_ARM_REG_CPSR, UC_ARM_REG_LR
 
 build = Path(sys.argv[1] if len(sys.argv) > 1 else 'build/mini/xf2')
 image = (build / 'image.osos.bin').read_bytes()
-symbols = subprocess.check_output(['arm-none-eabi-nm', build / 'gapless.elf'], text=True)
-sym = {name: int(addr, 16) for addr, _, name in map(str.split, symbols.splitlines())}
+symbols = subprocess.check_output(['arm-none-eabi-nm', '-S', build / 'gapless.elf'], text=True)
+sym = {}
+sym_size = {}
+for line in symbols.splitlines():
+    parts = line.split()
+    if len(parts) == 4:
+        sym[parts[3]] = int(parts[0], 16)
+        sym_size[parts[3]] = int(parts[1], 16)
+    elif len(parts) == 3:
+        sym[parts[2]] = int(parts[0], 16)
 watch = sym['xf2_watch_line'] | 0x10000000
 cop_watch = sym.get('xf2_cop_watch', sym['xf2_watch_line']) | 0x10000000
 pub_since = cop_watch + 4 if 'xf2_cop_watch' in sym else watch + 16
@@ -25,11 +33,12 @@ if 'g_xf2_ctl' in sym:
     sym.setdefault('g_xf2_enabled', sym['g_xf2_ctl'] + 4)
     sym.setdefault('g_xf2_sc', sym['g_xf2_ctl'] + 8)
     sym.setdefault('g_xf2_gain', sym['g_xf2_ctl'] + 12)
+sync_stride = 32 if sym_size.get('g_xf2_sync_raw', 0) >= 128 else 4
 if 'g_xf2_sync_uc' in sym:
     sym['g_xf2_busy'] = sym['g_xf2_sync_uc']
-    sym['g_xf2_sleeping'] = sym['g_xf2_sync_uc'] + 4
-    sym['g_xf2_polling'] = sym['g_xf2_sync_uc'] + 8
-    sym['g_xf2_pool_wait'] = sym['g_xf2_sync_uc'] + 12
+    sym['g_xf2_sleeping'] = sym['g_xf2_sync_uc'] + sync_stride
+    sym['g_xf2_polling'] = sym['g_xf2_sync_uc'] + 2 * sync_stride
+    sym['g_xf2_pool_wait'] = sym['g_xf2_sync_uc'] + 3 * sync_stride
 if 'g_xf2_prod_diag_uc' in sym:
     sym['g_xf2_prod_diag'] = sym['g_xf2_prod_diag_uc']
 host = sym['g_xf2_host_state']
@@ -3707,6 +3716,592 @@ def repo043_seek_gen_fuzz_and_headroom_check():
           f'worker_cpu_us={snap["worker_cpu_us"]}, cop_wait_us={snap["wait_cop_flight_us"]})')
 
 
+def repo045_post_seek_restart_and_audio_watch():
+    """REPO-045:
+    1) Replay the exact run5 device sequence on d00e6673 (781c8a1):
+       - Play 2.4 s with 32-slot state=9 pool tracking so pool_wait=1 in steady
+         state (pool_ready == 6, scrub overlay open at 1.0 s).
+       - Model PP5020 dual-core 32-byte cache-line non-coherence on g_xf2_sync
+         (worker core vs producer core): dirty lines written by the worker write
+         back full 32-byte lines to SDRAM, clobbering any producer-written field
+         sharing that cache line (reproducing the d00e6673 polling=1/pool_wait=1
+         post-seek deadlock on 781c8a1).
+       - Seek at 2.4 s, then scrubs every 1.1 s (3.5 s, 4.6 s, 5.7 s).
+       - Assert DMA restarts, commits & retires advance after EVERY scrub,
+         pool_wait clears on cancel, and every worker sleep ends within 50 ms.
+       - Also cover pause/resume after a seek and track change after a seek.
+    2) Verify 0x17 (XF_AUDIO_STALL) while native watches DMA retire count
+       (XF2_DMA_DIAG[0]), not UI pos (e+0x2e08), even with scrub overlay open
+       and 1.1 s scrubs moving e+0x2e08: MUST trip 0x17 within 2.0 s.
+    3) Verify xf2_signal_ready / xf2_worker_ready bound every worker sleep to
+       <= 50 ms regardless of DMA state (stopped or running)."""
+    gxf2 = sym.get('g_xf2_uc', sym['g_xf2'])
+    sync_base = sym['g_xf2_sync_uc']
+    sync_size = sym_size.get('g_xf2_sync_raw', 32)
+    dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
+    OFF_A_PUB, OFF_A_CON = 8, 64
+
+    def setup_playback_env():
+        reload_os(0)
+        cpu.mem_write(0x40008000, image[0x338bb8:0x33d244])
+        for addr in (0x3f4c4, 0xa693c, 0x45d80, 0x112544, 0x114d3c, 0x11a280,
+                     0xe44fc, 0xe5734, 0xf5078, 0xf4668, 0x9a908, 0x7727c,
+                     0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
+                     0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
+                     0x14e8b8, 0x109f8c, 0x143c80,
+                     0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                     0x4001b4bc, 0x4001b5b4):
+            put(addr, 0xe12fff1e)
+        cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+        cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+        cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))
+        put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+        put(sym['g_scratch_buf'], 0x440000)
+        put(sym['g_xf2_ctl'] + 4, 1)
+        put(sym['g_xf2_ctl'], 1)
+        put(sym['g_last_menu_mask'], 0x20)
+        put(sym['g_xfade_next_ok'], 1)
+        put(sym['g_has_next_track'], 1)
+        put(sym['g_xf2_ctl'] + 12, 32768)
+        put(sym['g_xf2_decode_gain'], 32768)
+        put(sym['g_boot_inited'], 0xcafebabe)
+
+        now_us = 0x9000000
+        put(timer, now_us)
+        put(0x60000000, 0x55)
+        put(0x60004000, 1)
+        put(0x60004020, 1)
+        put(0x6000402c, 0)
+        put(0x60005000, 0x80000000)
+        put(0x60007000, 0)
+        put(0x642b8, 0xe12fff1e)
+        call(0x1582e8, 0x1582ec)
+        call(sym['xf2_watch_start'] | 1, stop)
+        cpu.mem_write(host, b'\x02')
+        put(timer, now_us)
+
+        engine, queue, pool, slots_arr, codec = 0x520000, 0x530000, 0x540000, 0x541000, 0x560000
+        cpu.mem_write(engine, bytes(0x9200))
+        cpu.mem_write(queue, bytes(0x2100))
+        cpu.mem_write(pool, bytes(0x100))
+        cpu.mem_write(slots_arr, bytes(32 * 16))
+        cpu.mem_write(codec, bytes(0x3000))
+        cpu.mem_write(sym['g_xf2'], bytes(0x160))
+        cpu.mem_write(gxf2, bytes(0x160))
+        cpu.mem_write(sync_base, bytes(sync_size))
+        cpu.mem_write(sym['g_xf2_prod_diag'], bytes(sym_size.get('g_xf2_prod_diag', 80)))
+        put(sym['g_xf2_active'], 0)
+        put(sym['g_audio_engine'], engine)
+        put(sym['g_last_engine'], engine)
+        put(sym['g_dev_ctl'] + 24, 0x233a72d0)
+        put(sym['g_dev_ctl'] + 40, engine)
+        put(sym['g_host_overlay'], 0x26340000)
+
+        pregap_f, samples_f = 2112, 8483516
+        mhit_buf, path_buf, track_obj = 0x506000, 0x507000, 0x505000
+        h_f = bytearray(0xf4)
+        h_f[0:4] = b'mhit'
+        struct.pack_into('<I', h_f, 0xb8, pregap_f)
+        struct.pack_into('<I', h_f, 0xbc, samples_f)
+        loc_str = ':iPod_Control:Music:F12:REPO045.m4a'
+        loc_bytes = loc_str.encode('ascii') + b'\x00'
+        cpu.mem_write(mhit_buf, bytes(h_f))
+        cpu.reg_write(UC_ARM_REG_R2, len(h_f))
+        call(sym['hook_mhit_parsed'], stop, mhit_buf, len(h_f))
+        cpu.mem_write(path_buf, loc_bytes)
+        cpu.reg_write(UC_ARM_REG_R2, len(loc_str))
+        call(sym['hook_location_parsed'], stop, track_obj, path_buf)
+        cpu.mem_write(path_buf, loc_bytes)
+        put(path_buf + 0x10c, 145)
+        cpu.reg_write(UC_ARM_REG_R2, 255)
+        call(sym['hook_mfil_queue'], stop, path_buf, path_buf + 0x200)
+        cpu.mem_write(engine + 0x1740, b'145.m4a\x00')
+
+        put(engine + 0x2e40, 44100)
+        cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+        put(engine + 0x2e80, queue)
+        put(engine + 0x90c8, 4096)
+        put(engine + 0x1310, 1)
+        put(queue + 0x18, 1)
+        put(queue + 0x5c, engine)
+        put(queue + 0x60, pool)
+        cpu.mem_write(queue + 0x94, bytes([2, 16]))
+        put(0x144b1948, 4096)
+        put(0x144b194c, 4096)
+        put(pool + 0x1c, 32)
+        put(pool + 0x2c, 8192)
+        put(pool + 0x30, slots_arr)
+
+        box, ring_buf = queue + 0x1f7c, 0x572000
+        ev_obj, ev_vt, ev_sig, ev_wait = 0x570000, 0x570010, 0x570100, 0x570104
+        for i in range(16):
+            put(ring_buf + i * 16, sym['xf2_notice'])
+            put(ring_buf + i * 16 + 4, 0)
+        put(box, ev_obj)
+        put(box + 0x30, ring_buf)
+        put(box + 0x34, 16)
+        put(box + 0x38, 16)
+        put(box + 0x3c, 0)
+        put(box + 0x40, 0)
+        put(box + 0x44, 1)
+        put(ev_obj, ev_vt)
+        put(ev_vt + 0, ev_sig - ev_vt)
+        put(ev_vt + 4, ev_wait - ev_vt)
+        put(ev_sig, 0xe12fff1e)
+        put(ev_wait, 0xe12fff1e)
+
+        aac_vt = 0x2398c
+        put(codec, aac_vt)
+        put(codec + 0x2d14, 0)
+        obj = read(0x1dc98)
+        put(obj + 8, 0)
+        fn_decode = aac_vt + read(aac_vt + 0x0c)
+        fn_eof = aac_vt + read(aac_vt + 0x14)
+        fn_fbytes = aac_vt + read(aac_vt + 0x20)
+        cpu.mem_write(fn_decode, struct.pack('<II', 0xe3a00001, 0xe12fff1e))
+        cpu.mem_write(fn_eof, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+        cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+        cpu.ctl_flush_tb()
+        put(timer, now_us)
+        put(sym['g_xf2_tick'], now_us)
+        put(sym['g_xf2_ui_at'], now_us)
+        put(0x4001ff34, 0)
+        return now_us, engine, queue, pool, slots_arr, codec, obj, fn_decode, fn_eof, ev_sig, ev_wait
+
+    # --- Part A: Exact run5 device sequence (2.4 s play w/ pool_wait=1 -> seek ->
+    #     1.1 s scrubs -> pause/resume after seek -> track change after seek) ---
+    now_us, engine, queue, pool, slots_arr, codec, obj, fn_decode, fn_eof, ev_sig, ev_wait = setup_playback_env()
+
+    def sync_pool_slots(used_count):
+        for i in range(32):
+            cpu.mem_write(slots_arr + 16 * i + 8, bytes([9 if i < used_count else 0]))
+
+    # PP5020 dual-core 32-byte cache-line model on g_xf2_sync_uc:
+    # worker_cache[line_addr] = bytearray(32) for lines cached on the worker core.
+    # worker_dirty holds line addresses modified by the worker core since last flush.
+    sync_lines = [sync_base + off for off in range(0, sync_size, 32)]
+    worker_cache = {}
+    worker_dirty = set()
+    in_worker = [False]
+    worker_flushed = [False]
+
+    def worker_enter_cache():
+        in_worker[0] = True
+        worker_flushed[0] = False
+        saved = {}
+        for la in sync_lines:
+            saved[la] = bytes(cpu.mem_read(la, 32))
+            if la in worker_cache:
+                cpu.mem_write(la, bytes(worker_cache[la]))
+        return saved
+
+    def worker_exit_cache(saved):
+        in_worker[0] = False
+        if worker_flushed[0]:
+            # Only dirty lines write back to SDRAM on flush; clean lines are
+            # invalidated without overwriting SDRAM!
+            for la in sync_lines:
+                if la not in worker_dirty:
+                    cpu.mem_write(la, saved[la])
+            worker_cache.clear()
+            worker_dirty.clear()
+            return
+        for la in sync_lines:
+            after = bytes(cpu.mem_read(la, 32))
+            before = bytes(worker_cache[la]) if la in worker_cache else saved[la]
+            if after != before:
+                worker_cache[la] = bytearray(after)
+                worker_dirty.add(la)
+            elif la not in worker_cache:
+                worker_cache[la] = bytearray(saved[la])
+            # Restore SDRAM to producer's view unless dirty line evicts
+            if la not in worker_dirty:
+                cpu.mem_write(la, saved[la])
+
+    def worker_evict_dirty():
+        # Simulate PP5020 worker dirty cache-line writeback to SDRAM
+        for la in list(worker_dirty):
+            if la in worker_cache:
+                cpu.mem_write(la, bytes(worker_cache[la]))
+        worker_dirty.clear()
+
+    scrub_times_ms = [2400, 3500, 4600, 5700]
+    scrub_targets_ms = [1414, 14250, 27061, 39873]
+    pause_ms, resume_ms = 6800, 7400
+    post_seek_tc_seek_ms, post_seek_tc_ms = 8200, 8600
+    total_ms = 9400
+
+    st = {
+        'worker_sleeping': False, 'event_pending': False, 'prod_halted': False,
+        'yield_reason': None, 'pool_used': 0, 'dma_started': False, 'dma_paused': False,
+        'dma_next_retire_us': 0, 'dma_retires': 0, 'decode_ready_us': None,
+        'next_timer_tick_us': now_us + 10000, 'pool_wait_seen_pre_seek': False,
+        'scrub_idx': 0, 'pending_cmd': None, 'pause_done': False, 'resume_done': False,
+        'tc_seek_done': False, 'tc_done': False, 'sleep_start_us': None,
+        'max_ready_sleep_us': 0, 'commits_at_scrub': [], 'retires_at_scrub': [],
+        'scrub_restarts': 0, 'flush_on_worker': 0,
+    }
+
+    def h45(uc, addr, size, user):
+        nonlocal now_us
+        if addr == 0x642b8:
+            if in_worker[0]:
+                # Worker core flushed+invalidated its own cache
+                worker_cache.clear()
+                worker_dirty.clear()
+                worker_flushed[0] = True
+                st['flush_on_worker'] += 1
+        elif addr == ev_sig:
+            st['event_pending'] = True
+            if st['worker_sleeping']:
+                st['worker_sleeping'] = False
+                st['sleep_start_us'] = None
+        elif addr == ev_wait:
+            if st['event_pending']:
+                st['event_pending'] = False
+            else:
+                st['worker_sleeping'] = True
+                st['sleep_start_us'] = now_us
+                st['yield_reason'] = 'wait'
+                uc.emu_stop()
+        elif addr == 0x4001b410:
+            st['prod_halted'] = True
+            st['yield_reason'] = 'yield'
+            put(0x60007000, read(0x60007000) | 0x80000000)
+            uc.emu_stop()
+        elif addr == 0x4001da50:
+            if st['pool_used'] < 32:
+                put(uc.reg_read(UC_ARM_REG_R1), 0x580000 + (st['pool_used'] & 31) * 4096)
+            else:
+                put(uc.reg_read(UC_ARM_REG_R1), 0)
+        elif addr == 0x4001b4f0:
+            st['pool_used'] += 1
+            sync_pool_slots(st['pool_used'])
+        elif addr == 0x20c88:
+            put(uc.reg_read(UC_ARM_REG_R1), 0x580000)
+        elif addr == 0x4001b400:
+            st['dma_started'] = True
+            st['dma_paused'] = False
+            st['dma_next_retire_us'] = now_us + 23220
+            if st['scrub_idx'] > 0:
+                st['scrub_restarts'] += 1
+        elif addr == 0x4001b408:
+            st['dma_paused'] = False
+            st['dma_next_retire_us'] = now_us + 23220
+        elif addr == 0x14e8b8:
+            st['dma_started'] = False
+            st['pool_used'] = 0
+            sync_pool_slots(0)
+        elif addr == fn_decode:
+            st['decode_ready_us'] = now_us + 4500
+        elif addr == 0x4001b5b4:
+            cmd_kind = st['pending_cmd']
+            st['pending_cmd'] = None
+            put(engine + 0x1310, 1)
+            if cmd_kind and cmd_kind[0] == 'seek':
+                pos_ms = cmd_kind[1]
+                cpu.mem_write(engine + 0x1314, b'\x05')
+                put(engine + 0x131c, pos_ms)
+                put(codec + 0x2cd4, pos_ms * 44100 // (1000 * 1024))
+                put(engine + 0x2e08, pos_ms * 44100 // 1000)
+                # On dual-core PP5020, the worker core can execute xf2_worker_ready()
+                # concurrently while producer is inside xf2_poll (g_xf2_polling=1,
+                # g_xf2_pool_wait=1), caching polling=1 & pool_wait=1 and dirtying
+                # its sync cache line with busy=0, sleeping=1 (exact d00e6673 L197->L198).
+                st['preempt_worker_in_poll'] = True
+                uc.reg_write(UC_ARM_REG_R0, 0)
+                st['yield_reason'] = 'poll_preempt'
+                uc.emu_stop()
+            elif cmd_kind and cmd_kind[0] == 'pause':
+                cpu.mem_write(engine + 0x2994, bytes([1]))
+                put(engine + 0x28, 1)
+                st['dma_paused'] = True
+                uc.reg_write(UC_ARM_REG_R0, 0)
+            elif cmd_kind and cmd_kind[0] == 'resume':
+                cpu.mem_write(engine + 0x2994, bytes([0]))
+                uc.reg_write(UC_ARM_REG_R0, 0)
+            else:
+                uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0xf74:
+            st['yield_reason'] = 'rebt'
+            uc.emu_stop()
+
+    hooks = [cpu.hook_add(UC_HOOK_CODE, h45, begin=a, end=a)
+             for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x4001da50, 0x4001b4f0,
+                       0x20c88, 0x4001b400, 0x4001b408, 0x14e8b8, fn_decode, 0x4001b5b4, 0xf74)]
+    cpu.ctl_flush_tb()
+    try:
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf0000c),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
+            cpu.reg_write(reg, val)
+        prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe80004),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R4, queue)]:
+            cpu.reg_write(reg, val)
+        work_ctx, work_pc = cpu.context_save(), 0x151324
+
+        def pc_thumb():
+            pc = cpu.reg_read(UC_ARM_REG_PC)
+            return pc | 1 if (cpu.reg_read(UC_ARM_REG_CPSR) & 0x20) else pc
+
+        sim_start = now_us
+        last_irq_us = now_us
+        commits_before_pause = 0
+        commits_after_resume = 0
+        commits_at_tc = 0
+        while now_us - sim_start < total_ms * 1000:
+            elapsed_ms = (now_us - sim_start) // 1000
+            put(timer, now_us)
+            if elapsed_ms == 1000:
+                # Scrub overlay opened (exact run5 condition)
+                put(sym['g_host_overlay'], 0x26390101)
+            if st['scrub_idx'] < len(scrub_times_ms) and elapsed_ms == scrub_times_ms[st['scrub_idx']]:
+                idx = st['scrub_idx']
+                st['scrub_idx'] += 1
+                st['commits_at_scrub'].append(read((sym['g_xf2_telem'] | 0x10000000) + 56))
+                st['retires_at_scrub'].append(st['dma_retires'])
+                # Wake worker right as polling=1 is about to be set (exact race window
+                # observed in diag-d00e6673 L197->L198 where worker caches polling=1,pool_wait=1)
+                st['pending_cmd'] = ('seek', scrub_targets_ms[idx])
+                put(engine + 0x1310, 0)
+            elif not st['pause_done'] and elapsed_ms == pause_ms:
+                st['pause_done'] = True
+                commits_before_pause = read((sym['g_xf2_telem'] | 0x10000000) + 56)
+                st['pending_cmd'] = ('pause', 0)
+                put(engine + 0x1310, 0)
+            elif not st['resume_done'] and elapsed_ms == resume_ms:
+                st['resume_done'] = True
+                st['pending_cmd'] = ('resume', 0)
+                put(engine + 0x1310, 0)
+            elif not st['tc_seek_done'] and elapsed_ms == post_seek_tc_seek_ms:
+                st['tc_seek_done'] = True
+                commits_after_resume = read((sym['g_xf2_telem'] | 0x10000000) + 56)
+                st['pending_cmd'] = ('seek', 52000)
+                put(engine + 0x1310, 0)
+            elif not st['tc_done'] and elapsed_ms == post_seek_tc_ms:
+                st['tc_done'] = True
+                commits_at_tc = read((sym['g_xf2_telem'] | 0x10000000) + 56)
+                # Simulate track change after a seek: new cur_tid + seek to 0
+                put(sym['g_dev_ctl'] + 24, 0x4b700001)
+                st['pending_cmd'] = ('seek', 0)
+                put(engine + 0x1310, 0)
+
+            if st['decode_ready_us'] is not None and now_us >= st['decode_ready_us']:
+                st['decode_ready_us'] = None
+                put(0x60000000, 0xaa)
+                call(0x110778, stop, obj, 2)
+                put(0x60000000, 0x55)
+                if not (read(0x60007000) & 0x80000000):
+                    st['prod_halted'] = False
+            if now_us >= st['next_timer_tick_us']:
+                st['next_timer_tick_us'] += 10000
+                if st['prod_halted']:
+                    put(0x60007000, read(0x60007000) & ~0x80000000)
+                    st['prod_halted'] = False
+            if st['dma_started'] and not st['dma_paused'] and now_us >= st['dma_next_retire_us']:
+                if st['pool_used'] > 0:
+                    st['pool_used'] -= 1
+                    st['dma_retires'] += 1
+                    sync_pool_slots(st['pool_used'])
+                    put(dma_diag, st['dma_retires'])
+                    put(engine + 0x2e08, read(engine + 0x2e08) + 1024)
+                st['dma_next_retire_us'] += 23220
+                if st['prod_halted']:
+                    put(0x60007000, read(0x60007000) & ~0x80000000)
+                    st['prod_halted'] = False
+
+            # Run worker with PP5020 dual-core cache-line model
+            if not st['worker_sleeping']:
+                saved = worker_enter_cache()
+                cpu.context_restore(work_ctx)
+                st['yield_reason'] = None
+                cpu.emu_start(work_pc, stop, count=200000)
+                work_pc = cpu.reg_read(UC_ARM_REG_LR) if st['yield_reason'] in ('yield', 'wait') else pc_thumb()
+                work_ctx = cpu.context_save()
+                worker_exit_cache(saved)
+                assert st['yield_reason'] != 'rebt', f'worker REBT cause={read(0x4001ff34)&0xff}'
+
+            if not st['prod_halted']:
+                cpu.context_restore(prod_ctx)
+                st['yield_reason'] = None
+                # When producer enters xf2_poll (polling=1) right before xf2_cancel,
+                # simulate concurrent worker wake during the poll window (as in d00e6673 L197->L198).
+                cpu.emu_start(prod_pc, stop, count=200000)
+                prod_pc = cpu.reg_read(UC_ARM_REG_LR) if st['yield_reason'] in ('yield', 'poll_preempt') else pc_thumb()
+                prod_ctx = cpu.context_save()
+                assert st['yield_reason'] != 'rebt', f'producer REBT cause={read(0x4001ff34)&0xff}'
+                if st.get('preempt_worker_in_poll'):
+                    st['preempt_worker_in_poll'] = False
+                    # Worker runs concurrently during xf2_poll while polling=1:
+                    # cache miss loads SDRAM (polling=1, pool_wait=1), then worker
+                    # writes busy=0, sleeping=1 (dirtying its 32-byte sync line).
+                    worker_cache.clear()
+                    worker_dirty.clear()
+                    st['worker_sleeping'] = False
+                    st['event_pending'] = True
+                    saved = worker_enter_cache()
+                    cpu.context_restore(work_ctx)
+                    st['yield_reason'] = None
+                    cpu.emu_start(work_pc, stop, count=200000)
+                    work_pc = cpu.reg_read(UC_ARM_REG_LR) if st['yield_reason'] in ('yield', 'wait') else pc_thumb()
+                    work_ctx = cpu.context_save()
+                    worker_exit_cache(saved)
+                    assert st['yield_reason'] != 'rebt', f'worker REBT cause={read(0x4001ff34)&0xff}'
+                # If a seek just ran while worker had dirty sync cache line, evict worker's dirty line
+                elif worker_dirty:
+                    worker_evict_dirty()
+
+            # During the poll window when pending_cmd is set and polling==1, let worker sample it
+            if st['pending_cmd'] is not None and st['pending_cmd'][0] == 'seek' and st['pool_wait_seen_pre_seek']:
+                # Force a worker wake right as seek begins so worker caches polling=1 + pool_wait=1
+                st['worker_sleeping'] = False
+                st['event_pending'] = True
+
+            if elapsed_ms < 2400 and read(sym['g_xf2_pool_wait']) == 1:
+                st['pool_wait_seen_pre_seek'] = True
+
+            # Check bounded sleep duration whenever data is ready and not paused
+            if st['worker_sleeping'] and st['sleep_start_us'] is not None and not st['dma_paused']:
+                pub = read(gxf2 + OFF_A_PUB)
+                con = read(gxf2 + OFF_A_CON)
+                if pub >= con + 2048 and not read(sym['g_xf2_polling']):
+                    sd = now_us - st['sleep_start_us']
+                    if sd > st['max_ready_sleep_us']:
+                        st['max_ready_sleep_us'] = sd
+
+            now_us += 1000
+            if now_us - last_irq_us >= 50000:
+                last_irq_us = now_us
+                put(timer, now_us)
+                put(sym['g_xf2_ui_at'], now_us)
+                st['yield_reason'] = None
+                for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+                    cpu.reg_write(reg, val)
+                cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+                assert st['yield_reason'] != 'rebt', f'IRQ REBT cause={read(0x4001ff34)&0xff}'
+
+        final_commits = read((sym['g_xf2_telem'] | 0x10000000) + 56)
+    finally:
+        for hh in hooks:
+            cpu.hook_del(hh)
+
+    assert st['pool_wait_seen_pre_seek'], 'expected pool_wait=1 in steady state before first seek'
+    assert st['scrub_idx'] == len(scrub_times_ms)
+    # Commits & retires MUST advance between EVERY pair of 1.1 s scrubs!
+    for i in range(1, len(st['commits_at_scrub'])):
+        c0, c1 = st['commits_at_scrub'][i - 1], st['commits_at_scrub'][i]
+        r0, r1 = st['retires_at_scrub'][i - 1], st['retires_at_scrub'][i]
+        assert c1 > c0 + 15, f'post-seek stall between scrub {i-1} and {i}: commits {c0}->{c1}'
+        assert r1 > r0 + 15, f'post-seek DMA stall between scrub {i-1} and {i}: retires {r0}->{r1}'
+    assert commits_before_pause > st['commits_at_scrub'][-1] + 15, (
+        f'stall after last scrub: {st["commits_at_scrub"][-1]}->{commits_before_pause}')
+    assert commits_after_resume > commits_before_pause + 10, (
+        f'stall after pause/resume: {commits_before_pause}->{commits_after_resume}')
+    assert final_commits > commits_at_tc + 15, (
+        f'stall after track change: {commits_at_tc}->{final_commits}')
+    assert st['dma_started'], 'DMA must be running at end of sequence'
+    assert st['max_ready_sleep_us'] <= 55000, (
+        f'worker sleep exceeded 50 ms bound: {st["max_ready_sleep_us"]} us')
+
+    # --- Part B: 0x17 while native MUST watch DMA retire count, NOT UI pos ---
+    # Freeze DMA retires at 111 while scrub overlay is open (0x26390101) and
+    # 1.1 s scrubs keep moving e+0x2e08 (exact run5 12 s silent stall).
+    now_us, engine, queue, pool, slots_arr, codec, obj, fn_decode, fn_eof, ev_sig, ev_wait = setup_playback_env()
+    put(sym['g_xf2_active'], 1)
+    put(sym['g_xf2_stock_track'], 0)
+    put(sym['g_host_overlay'], 0x26390101)
+    put(engine + 0x1940, 0)
+    put(engine + 0x2e08, 62401)
+    put(dma_diag, 111)
+    put(sym['g_xf2_worker_at'], now_us)
+    put(sym['g_xf2_decode_at'], now_us)
+    put(sym['g_audio_since'], 0)
+    rebt_cause = [0]
+
+    def on_rebt45(uc, addr, size, user):
+        rebt_cause[0] = read(0x4001ff34) & 0xff
+        uc.emu_stop()
+
+    def on_poll45(uc, addr, size, user):
+        cpu.mem_write(engine + 0x1314, b'\x05')
+        uc.reg_write(UC_ARM_REG_R0, 0)
+
+    h_rebt = cpu.hook_add(UC_HOOK_CODE, on_rebt45, begin=0xf74, end=0xf74)
+    h_poll = cpu.hook_add(UC_HOOK_CODE, on_poll45, begin=0x4001b5b4, end=0x4001b5b4)
+    try:
+        t0 = now_us
+        for step in range(60):  # 3.0 s at 50 ms ticks
+            now_us = t0 + step * 50000
+            put(timer, now_us)
+            put(sym['g_xf2_ui_at'], now_us)
+            put(sym['g_xf2_worker_at'], now_us)
+            put(sym['g_xf2_decode_at'], now_us)
+            if step in (22, 44):  # scrubs every 1.1 s moving UI pos e+0x2e08
+                put(engine + 0x2e08, read(engine + 0x2e08) + 500000)
+                seek_out = 0x5f0200
+                put(seek_out, 0)
+                put(engine + 0x1310, 0)
+                cpu.reg_write(UC_ARM_REG_R2, seek_out)
+                call(sym['xf2_poll'] | 1, stop, engine, codec)
+                assert read(seek_out) == 1
+                put(sym['g_xf2_polling'], 0)
+            for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+                cpu.reg_write(reg, val)
+            cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+            if rebt_cause[0]:
+                break
+    finally:
+        cpu.hook_del(h_rebt)
+        cpu.hook_del(h_poll)
+    stall_ms = (now_us - t0) // 1000
+    assert rebt_cause[0] == 23, (
+        f'expected 0x17 XF_AUDIO_STALL during native DMA-frozen 1.1 s scrub stall, got cause={rebt_cause[0]}')
+    assert 1450 <= stall_ms <= 2000, f'expected 0x17 around 1.55 s, got {stall_ms} ms'
+    reload_os(23)
+
+    # --- Part C: Bounded 50 ms wake regardless of DMA state ---
+    now_us, engine, queue, pool, slots_arr, codec, obj, fn_decode, fn_eof, ev_sig, ev_wait = setup_playback_env()
+    put(sym['g_xf2_active'], 1)
+    put(gxf2 + 192, 1)   # writer = 1
+    put(gxf2 + 224, 0)   # reader = 0
+    put(gxf2 + 8, 4096)  # a.published = 4096 (>= 2*1024)
+    put(gxf2 + 12, 8483516)
+    put(gxf2 + 64, 0)    # a.consumed = 0
+    put(gxf2 + 320, 0x00010002)
+    # Case 1: dma_started == 0 with stale pool_wait == 1 -> xf2_signal_ready MUST clear pool_wait and wake immediately
+    put(engine + 0x1940, 0)
+    put(sym['g_xf2_pool_wait'], 1)
+    put(sym['g_xf2_sleeping'], 1)
+    put(sym['g_xf2_busy'], 0)
+    put(dma_diag, 111)
+    put(dma_diag + 12, 111)
+    put(dma_diag + 16, now_us)  # 0 us elapsed!
+    put(timer, now_us)
+    woke = [0]
+    def on_ev(uc, addr, size, user):
+        woke[0] += 1
+    h_ev = cpu.hook_add(UC_HOOK_CODE, on_ev, begin=ev_sig, end=ev_sig)
+    try:
+        call(sym['xf2_signal_ready'] | 1, stop, queue)
+        assert woke[0] == 1 and read(sym['g_xf2_pool_wait']) == 0, (
+            f'xf2_signal_ready with dma_started=0 did not clear pool_wait and wake: woke={woke[0]} pw={read(sym["g_xf2_pool_wait"])}')
+        # Case 2: xf2_worker_ready with dma_started == 0 and no block ready clears pool_wait before sleeping
+        put(gxf2 + 8, 0)  # no block ready
+        put(sym['g_xf2_pool_wait'], 1)
+        put(sym['g_xf2_polling'], 0)
+        put(timer, now_us + 1000)
+        call(sym['xf2_worker_ready'] | 1, stop, queue)
+        assert cpu.reg_read(UC_ARM_REG_R0) == 0
+        assert read(sym['g_xf2_pool_wait']) == 0, 'xf2_worker_ready must clear pool_wait when dma_started=0'
+        assert read(dma_diag + 16) == now_us + 1000, 'xf2_worker_ready must stamp sleep time before every sleep'
+    finally:
+        cpu.hook_del(h_ev)
+
+    print(f'PASS REPO-045: 2.4 s play (pool_wait=1) + 4x 1.1 s scrubs + pause/resume + track-change '
+          f'(commits={st["commits_at_scrub"]}->{commits_before_pause}->{commits_after_resume}->{final_commits}, '
+          f'max_sleep={st["max_ready_sleep_us"]}us, 0x17_stall={stall_ms}ms)')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -3724,3 +4319,4 @@ if not baseline:
     repo039_device_seek_and_scheduler_check()
     repo041_sp4_and_waker_proof_check()
     repo043_seek_gen_fuzz_and_headroom_check()
+    repo045_post_seek_restart_and_audio_watch()

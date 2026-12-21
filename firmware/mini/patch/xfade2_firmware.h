@@ -119,17 +119,22 @@ static struct {
 uint32_t g_xf2_active;
 
 /* 151468 -> 120534 advances the same sample count as F7 53. A task
- * heartbeat, timer interrupt or empty DMA refill is not PCM progress. */
+ * heartbeat, timer interrupt or empty DMA refill is not PCM progress.
+ * While native, watch audio-out progress (DMA retire count XF2_DMA_DIAG[0]),
+ * not UI pos (+0x2e08), and do not suppress on scrub overlay so repeated
+ * scrubs during a silent stall cannot mask 0x17. */
 static void xf2_audio_watch(uint32_t now) {
     static uint32_t position, track;
     volatile uint8_t *e = g_audio_engine ? g_audio_engine :
         (g_dev_ctl.cur_tid ? g_dev_ctl.cur_engine : 0);
+    int native = g_xf2_active && !g_xf2_stock_track;
     if(!e || !xf2_fs_hooks_armed() || g_xf2_disarming || g_xf2_opening ||
-       e[0x2994] || ((g_host_overlay>>8)&255u)==1u) {
+       e[0x2994] || (!native && ((g_host_overlay>>8)&255u)==1u)) {
         g_audio_since=0;
         return;
     }
-    uint32_t samples=*(volatile uint32_t *)(e+0x2e08), tid=g_dev_ctl.cur_tid;
+    uint32_t samples=native ? XF2_DMA_DIAG[0] : *(volatile uint32_t *)(e+0x2e08);
+    uint32_t tid=g_dev_ctl.cur_tid ^ (native ? 0x80000000u : 0u);
     if(!g_audio_since || samples!=position || tid!=track) {
         position=samples;
         track=tid;
@@ -476,6 +481,9 @@ static inline int xf2_block_ready(void) {
 static void __attribute__((target("thumb"),noinline)) xf2_signal_ready(uint8_t *q) {
     uint32_t irq=xf2_irq();
     uint32_t now=PP5020_USEC_TIMER;
+    uint8_t *eng=*(uint8_t **)(q+0x5cu);
+    int dma_live=eng && *(volatile uint32_t *)(eng+0x1940u) && !*(volatile uint32_t *)(eng+0x28u);
+    if(!dma_live)g_xf2_pool_wait=0;
     int pool_ok=!g_xf2_pool_wait || XF2_DMA_DIAG[0]!=XF2_DMA_DIAG[3] ||
         (now-XF2_DMA_DIAG[4])>=50000u;
     int need_wake=g_xf2_sleeping ||
@@ -499,18 +507,29 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
     }
     XF2_PD.worker_ready_cnt++;
     uint8_t *eng=*(uint8_t **)(q+0x5cu);
+    uint32_t gen0=XF2_A.gen;
     uint8_t state=eng[0x2994];
     uint32_t playing=!g_xf2_polling && !g_xf2_disarming && state!=1 && state!=2;
     xf_audio_advance(&XF2_A);
     xf2_check_account();
+    int dma_live=*(volatile uint32_t *)(eng+0x1940u) && !*(volatile uint32_t *)(eng+0x28u);
+    if(!dma_live)g_xf2_pool_wait=0;
     int ready=0;
     if(playing) {
-        int dma_live=*(uint32_t *)(eng+0x1940u) && !*(uint32_t *)(eng+0x28u);
         if(dma_live && !xf_audio_current(&XF2_A)->eof && xf2_pool_ready(q)>=XF2_DMA_POOL_TARGET) {
             g_xf2_pool_wait=1u;
             XF2_DMA_DIAG[3]=XF2_DMA_DIAG[0];
-            XF2_DMA_DIAG[4]=PP5020_USEC_TIMER;
         } else if(xf2_block_ready()) {
+            g_xf2_pool_wait=0;
+            ready=1;
+        }
+    }
+    /* Re-check dma_started and generation before every sleep so a seek/cancel
+     * never leaves pool_wait=1 or misses newly published data. */
+    if(!ready) {
+        int dma_now=*(volatile uint32_t *)(eng+0x1940u) && !*(volatile uint32_t *)(eng+0x28u);
+        if(!dma_now)g_xf2_pool_wait=0;
+        if(playing && XF2_A.gen!=gen0 && xf2_block_ready()) {
             g_xf2_pool_wait=0;
             ready=1;
         }
@@ -521,8 +540,13 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
     /* Reserve before returning readiness. DSAR may preempt at 151328. */
     g_xf2_busy=ready;
     g_xf2_sleeping=ready?0u:1u;
-    if(!ready)XF2_PD.worker_sleep_cnt++;
-    xf2_restore(irq);return ready;
+    if(!ready) {
+        XF2_DMA_DIAG[4]=PP5020_USEC_TIMER;
+        XF2_PD.worker_sleep_cnt++;
+    }
+    xf2_restore(irq);
+    if(!ready && !playing)STOCK_CACHE_FLUSH();
+    return ready;
 }
 __attribute__((naked)) void hook_xf2_wait(void) {
     __asm__ volatile("push {r1-r3,ip,lr}\nsub sp,sp,#4\nmov r0,r4\nbl xf2_worker_ready\nadd sp,sp,#4\npop {r1-r3,ip,pc}\n");
@@ -545,7 +569,7 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_acquire(uint8_t *q,uint
          * (started && !paused). Before the first prime/commit, after seek
          * reset, or while paused, never wait on a DMA retire. */
         uint8_t *eng=*(uint8_t **)(q+0x5cu);
-        int dma_live=eng && *(uint32_t *)(eng+0x1940u) && !*(uint32_t *)(eng+0x28u);
+        int dma_live=eng && *(volatile uint32_t *)(eng+0x1940u) && !*(volatile uint32_t *)(eng+0x28u);
         g_xf2_busy=0;
         g_xf2_pool_wait=dma_live?1u:0u;
         g_xf2_sleeping=1;
@@ -674,9 +698,12 @@ static void __attribute__((target("thumb"),noinline)) xf2_cancel(uint8_t *q) {
     *(uint32_t *)(engine+0x28)=0;
     g_xf2_polling=0;
     g_xf2_pool_wait=0;
+    XF2_DMA_DIAG[3]=XF2_DMA_DIAG[0];
+    XF2_DMA_DIAG[4]=0;
     g_xf2_sleeping=1;
     irq=xf2_irq();uint32_t errors=XF2_A.emergencies;(void)xf_audio_cancel_ack(&XF2_A,++g_xf2_epoch,1,1);XF2_A.emergencies=errors;g_xf2_gained=(xf_audio_marks){0};xf2_restore(irq);
     STOCK_CACHE_FLUSH();
+    xf2_signal(q);
 }
 static void __attribute__((target("thumb"),noinline)) xf2_handback(uint8_t *engine,uint8_t *q) {
     xf2_cancel(q);
@@ -712,7 +739,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_poll(uint8_t *engine,ui
     int stop=IRAM_POLL_MSG(engine,codec);
     uint8_t msg=engine[0x1314u];if(msg==0xff)engine[0x1314u]=saved;
     *seek=msg==5u || msg==12u;
-    if(stop || *seek)g_audio_since=0;
+    if(stop || (*seek && (!g_xf2_active || g_xf2_stock_track)))g_audio_since=0;
     if(!stop && !*seek) {
         /* The worker can retire the only launch notice inside the
          * gate. Retry before yielding or asking for another frame. */

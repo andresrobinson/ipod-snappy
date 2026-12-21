@@ -24,12 +24,17 @@ enum xf2_decline {
 static volatile uint8_t g_xf2_track_owner, g_xf2_decline_reason;
 static volatile uint32_t g_xf2_ui_at, g_xf2_worker_at, g_xf2_decode_at;
 static volatile uint32_t g_xf2_usb_at;
-/* Uncached cross-core sync line for busy/sleeping/polling/pool_wait so
- * producer, worker, and CPU IRQ supervisor always observe coherent state. */
+/* Disjoint 32-byte cache lines for busy/sleeping/polling/pool_wait so PP5020's
+ * non-coherent dual-core caches (where 0x10000000 SDRAM is still cached) never
+ * let worker dirty-line writebacks (busy/sleeping) clobber producer-cleared
+ * polling/pool_wait across a seek/cancel. */
 typedef struct {
-    uint32_t busy, sleeping, polling, pool_wait;
-    uint32_t pad[4];
-} xf2_sync_t;
+    uint32_t busy __attribute__((aligned(32)));
+    uint32_t sleeping __attribute__((aligned(32)));
+    uint32_t polling __attribute__((aligned(32)));
+    uint32_t pool_wait __attribute__((aligned(32)));
+    uint32_t pad[7];
+} __attribute__((aligned(32))) xf2_sync_t;
 static xf2_sync_t g_xf2_sync_raw __attribute__((used,aligned(32)));
 __asm__(".equ g_xf2_sync_uc, g_xf2_sync_raw + 0x10000000");
 extern volatile xf2_sync_t g_xf2_sync_uc;
