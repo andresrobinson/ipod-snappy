@@ -63,6 +63,7 @@ SPIN_LOOP_NAMES = {
     9: "decode_tail",
     10: "drain",
     11: "usb_pace",
+    12: "worker_poll",
 }
 DECLINE_NAMES = {
     0: "none",

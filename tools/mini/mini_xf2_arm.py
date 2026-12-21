@@ -140,6 +140,7 @@ def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
         9: "decode_tail",
         10: "drain",
         11: "usb_pace",
+        12: "worker_poll",
     }
     out_det = {
         "cause": cause,

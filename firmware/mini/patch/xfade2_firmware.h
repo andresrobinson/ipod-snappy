@@ -36,7 +36,8 @@ enum xf2_spin_loop {
     XF2_LOOP_NONE = 0, XF2_LOOP_WORKER_ACQUIRE = 1, XF2_LOOP_QUIESCE = 2,
     XF2_LOOP_CANCEL_FLUSH = 3, XF2_LOOP_FORMAT_WAIT = 4, XF2_LOOP_GAIN_WAIT = 5,
     XF2_LOOP_SOURCE_WAIT = 6, XF2_LOOP_DECODE_FLIGHT = 7, XF2_LOOP_DECODE_IDLE = 8,
-    XF2_LOOP_DECODE_TAIL = 9, XF2_LOOP_DRAIN = 10, XF2_LOOP_USB_PACE = 11
+    XF2_LOOP_DECODE_TAIL = 9, XF2_LOOP_DRAIN = 10, XF2_LOOP_USB_PACE = 11,
+    XF2_LOOP_WORKER_POLL = 12
 };
 enum xf2_decode_tag {
     XF2_DTAG_NONE = 0, XF2_DTAG_ENTER = 1, XF2_DTAG_CAPTURE_FAIL = 2,
@@ -431,7 +432,6 @@ static int __attribute__((target("thumb"),noinline)) xf2_capture_decode_gain(uin
         uint32_t start=PP5020_USEC_TIMER;
         while(!xf_format_known(*(volatile uint32_t *)(engine+0x2e40u),
                                *(volatile uint8_t *)(engine+0x2e48u))) {
-            xf2_pump_worker();
             xf2_quiesce();
             if(xf2_fs_hooks_armed() && PP5020_USEC_TIMER-start>=XF2_WAIT_US)xf2_abort_wait(XF_FORMAT);
             if(!xf2_fs_hooks_armed()) {
@@ -590,7 +590,10 @@ __asm__(".pushsection .text\n.arm\n.balign 4\nxf2_notice:\n"
         ".word 1f-xf2_notice,2f-xf2_notice\n"
         "1: bx lr\n2: mov r0,#8\nbx lr\n.popsection");
 extern const uint32_t xf2_notice[];
+/* 0: running, 1: blocked on the stock mailbox, 2: polling every tick. */
+#define XF2_SLEEP_POLL 2u
 static void __attribute__((target("thumb"),noinline)) xf2_signal(uint8_t *q) {
+    if(g_xf2_sleeping==XF2_SLEEP_POLL)return;
     uint32_t irq=xf2_irq(),sleeping=g_xf2_sleeping;
     g_xf2_sleeping=0;xf2_restore(irq);
     if(!sleeping)return;
@@ -637,27 +640,16 @@ static void __attribute__((target("thumb"),noinline)) xf2_signal_ready(uint8_t *
     if(!dma_live)g_xf2_pool_wait=0;
     int pool_ok=!g_xf2_pool_wait || XF2_DMA_DIAG[0]!=XF2_DMA_DIAG[3] ||
         (now-XF2_DMA_DIAG[4])>=50000u;
-    int need_wake=g_xf2_sleeping ||
-        (*(volatile uint32_t *)(q+0x1fc0u)!=0u && (now-XF2_DMA_DIAG[5])>=20000u);
+    int need_wake=g_xf2_sleeping==1u ||
+        (!g_xf2_sleeping && *(volatile uint32_t *)(q+0x1fc0u)!=0u && (now-XF2_DMA_DIAG[5])>=20000u);
     int wake=g_xf2_active && !g_xf2_busy && pool_ok && need_wake && xf2_block_ready();
     if(wake)g_xf2_sleeping=1u;
     xf2_restore(irq);
     if(wake)xf2_signal(q);
 }
-void __attribute__((target("thumb"),noinline)) xf2_pump_worker(void) {
-    /* AudioEngine-only inter-track wakeup: never run during active decode or poll. */
-    if(!xf2_fs_hooks_armed() || !g_xf2_active || g_xf2_stock_track || XF2_A.cancelled)return;
-    if(g_xf2_producing || g_xf2_polling)return;
-    if(XF2_A.reader>=XF2_A.writer)return;
-    if(!g_seamless_active && !xf_audio_current(&XF2_A)->eof)return;
-    volatile uint8_t *e=g_audio_engine?g_audio_engine:g_dev_ctl.cur_engine;
-    if(!e)return;
-    uint8_t *q=*(uint8_t *volatile *)(e+0x2e80u);
-    if(q)xf2_signal_ready(q);
-}
 /* In stock mode return its mailbox readiness; in native mode probe the spool.
  * Sleep is armed before rechecking publication under the same CPU exclusion. */
-int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
+static int __attribute__((target("thumb"),noinline)) xf2_worker_probe(uint8_t *q) {
 #ifdef PATCH_XFADE2_FAILSAFE
     if(!q && XF_XHNG==XF_WORKER) for (;;) {}
 #endif
@@ -723,11 +715,25 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
     }
     uint32_t req=g_xf2_flush_req;
     xf2_restore(irq);
-    if(!ready && !playing) {
+    if(!ready && !playing && g_xf2_flush_ack!=req) {
         g_xf2_flush_ack=req;
         xf2_cache_flush();
     }
     return ready;
+}
+/* The producer runs on the COP. Masking interrupts there does not exclude
+ * this CPU task, so a one-shot wake can be lost between the probe and the
+ * mailbox wait, and no producer runs at all between two tracks. Poll instead:
+ * a tick is 10 ms and the output queue holds 139 ms. A real mailbox message
+ * (stock control or the cancel notice) still returns to the stock receiver. */
+int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
+    for(;;) {
+        int ready=xf2_worker_probe(q);
+        if(ready || !xf2_fs_hooks_armed() || !g_xf2_active || !*(volatile uint32_t *)(q+0x1fc0u))return ready;
+        g_xf2_sleeping=XF2_SLEEP_POLL;
+        xf2_wait_sleep(XF2_LOOP_WORKER_POLL);
+        xf2_cache_flush();
+    }
 }
 __attribute__((naked)) void hook_xf2_wait(void) {
     __asm__ volatile("push {r1-r3,ip,lr}\nsub sp,sp,#4\nmov r0,r4\nbl xf2_worker_ready\nadd sp,sp,#4\npop {r1-r3,ip,pc}\n");
@@ -1357,7 +1363,6 @@ void __attribute__((target("thumb"),noinline)) xf2_before_setup(uint8_t *engine)
     /* No B format yet. Keep A pinned through setup. */
     g_xf2_open_engine=engine;
     xf2_open_mark(3u);
-    xf2_pump_worker();
 }
 __attribute__((naked)) void hook_xf2_setup(void) {
     __asm__ volatile("push {r0-r3,ip,lr}\nbl xf2_before_setup\npop {r0-r3,ip,lr}\n"

@@ -49,6 +49,13 @@ for base, size in [(0, 0x1000000), (0x4000000, 0x400000), (0x10000000, 0x500000)
                    (0x60000000, 0x10000), (0x70000000, 4096), (0xf000f000, 4096), (0x14000000, 0x1000000)]:
     cpu.mem_map(base, size)
 
+# The older models step one worker decision at a time and treat "not ready" as
+# asleep. xf2_worker_ready now polls around that decision, so they drive the
+# decision itself; worker_poll_without_wake() covers the polling loop.
+if 'xf2_worker_probe' in sym:
+    sym['xf2_worker_poll'] = sym['xf2_worker_ready']
+    sym['xf2_worker_ready'] = sym['xf2_worker_probe']
+
 
 def put(addr, value):
     cpu.mem_write(addr, struct.pack('<I', value & 0xffffffff))
@@ -1748,7 +1755,8 @@ def accounting_real_song_start_seek_and_guard():
         nonlocal dma_next_retire_us, decode_ready_us, yield_reason
         nonlocal slots_committed, cache_flushes, seek_requested, seek_done
         if addr == 0x642b8:
-            cache_flushes += 1
+            # The polling worker flushes once per tick; bound the producer only.
+            cache_flushes += uc.reg_read(UC_ARM_REG_SP) > 0xe80000
         elif addr == ev_sig:
             event_pending = True
             worker_sleeping = False
@@ -2538,7 +2546,7 @@ def native_seek_and_headroom_check():
             if st['in_cop']:
                 st['cop_flushes'] += 1
             else:
-                st['non_cop_flushes'] += 1
+                st['non_cop_flushes'] += uc.reg_read(UC_ARM_REG_SP) > 0xe80000  # not the polling worker
         elif addr == xf2_cancel_addr:
             if st['seek_done'] and read(0x4001ff34) == 0x5846e01b:
                 st['crumb_seen_in_cancel'] = True
@@ -2821,7 +2829,8 @@ def repo039_device_seek_and_scheduler_check():
         elif addr in (0x4001b410, 0x9155c):
             # Real PP5020 IRAM_YIELD: sets CPU_CTL PROC_SLEEP (0x60007000 |= 0x80000000)
             put(0x60007000, read(0x60007000) | 0x80000000)
-            st['prod_halted'] = True
+            # The worker (stack below 0xe80000) sleeps ticks too; only the producer halts here.
+            st['prod_halted'] = st['prod_halted'] or uc.reg_read(UC_ARM_REG_SP) > 0xe80000
             st['yield_reason'] = 'yield'
             uc.emu_stop()
         elif addr == 0x4001da50:
@@ -3183,7 +3192,8 @@ def repo041_sp4_and_waker_proof_check():
                 uc.emu_stop()
         elif addr in (0x4001b410, 0x9155c):
             put(0x60007000, read(0x60007000) | 0x80000000)
-            st['prod_halted'] = True
+            # The worker (stack below 0xe80000) sleeps ticks too; only the producer halts here.
+            st['prod_halted'] = st['prod_halted'] or uc.reg_read(UC_ARM_REG_SP) > 0xe80000
             st['yield_reason'] = 'yield'
             uc.emu_stop()
         elif addr == 0x4001da50:
@@ -3605,7 +3615,8 @@ def repo043_seek_gen_fuzz_and_headroom_check():
                 st['yield_reason'] = 'wait'
                 uc.emu_stop()
         elif addr in (0x4001b410, 0x9155c):
-            st['prod_halted'] = True
+            # The worker (stack below 0xe80000) sleeps ticks too; only the producer halts here.
+            st['prod_halted'] = st['prod_halted'] or uc.reg_read(UC_ARM_REG_SP) > 0xe80000
             st['yield_reason'] = 'yield'
             put(0x60007000, read(0x60007000) | 0x80000000)
             uc.emu_stop()
@@ -3905,18 +3916,30 @@ def repo045_post_seek_restart_and_audio_watch():
     sync_lines = [sync_base + off for off in range(0, sync_size, 32)]
     worker_cache = {}
     worker_dirty = set()
+    sdram = {}
     in_worker = [False]
     worker_flushed = [False]
 
     def worker_enter_cache():
         in_worker[0] = True
         worker_flushed[0] = False
-        saved = {}
+        saved = sdram
+        saved.clear()
         for la in sync_lines:
             saved[la] = bytes(cpu.mem_read(la, 32))
             if la in worker_cache:
                 cpu.mem_write(la, bytes(worker_cache[la]))
         return saved
+
+    def worker_flush():
+        for la in sync_lines:
+            now_line = bytes(cpu.mem_read(la, 32))
+            if la in worker_dirty or now_line != bytes(worker_cache.get(la, sdram[la])):
+                sdram[la] = now_line
+            else:
+                cpu.mem_write(la, sdram[la])
+        worker_cache.clear()
+        worker_dirty.clear()
 
     def worker_exit_cache(saved):
         in_worker[0] = False
@@ -3969,10 +3992,8 @@ def repo045_post_seek_restart_and_audio_watch():
         nonlocal now_us
         if addr == 0x642b8:
             if in_worker[0]:
-                # Worker core flushed+invalidated its own cache
-                worker_cache.clear()
-                worker_dirty.clear()
-                worker_flushed[0] = True
+                # Write dirty lines back, drop clean ones, then read SDRAM again.
+                worker_flush()
                 st['flush_on_worker'] += 1
         elif addr == ev_sig:
             st['event_pending'] = True
@@ -3988,7 +4009,8 @@ def repo045_post_seek_restart_and_audio_watch():
                 st['yield_reason'] = 'wait'
                 uc.emu_stop()
         elif addr in (0x4001b410, 0x9155c):
-            st['prod_halted'] = True
+            # The worker (stack below 0xe80000) sleeps ticks too; only the producer halts here.
+            st['prod_halted'] = st['prod_halted'] or uc.reg_read(UC_ARM_REG_SP) > 0xe80000
             st['yield_reason'] = 'yield'
             put(0x60007000, read(0x60007000) | 0x80000000)
             uc.emu_stop()
@@ -5341,10 +5363,13 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
     put(codec + 0x2d14, 0)
     obj = read(0x1dc98)
     put(obj + 8, 0)
+    fn_close = (aac_vt + read(aac_vt + 0x08)) & ~3 & 0xffffffff
+    close_code = bytes(cpu.mem_read(fn_close, 4))
     fn_decode = aac_vt + read(aac_vt + 0x0c)
     fn_ready = aac_vt + read(aac_vt + 0x10)
     fn_eof = aac_vt + read(aac_vt + 0x14)
     fn_fbytes = aac_vt + read(aac_vt + 0x20)
+    cpu.mem_write(fn_close, struct.pack('<I', 0xe12fff1e))  # the fake codec has no source to free
     cpu.mem_write(fn_decode, struct.pack('<I', 0xe12fff1e))
     cpu.mem_write(fn_ready, struct.pack('<I', 0xe12fff1e))
     cpu.mem_write(fn_eof, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
@@ -5397,7 +5422,7 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
         'next_retire': 0, 'next_sup': t0 + 50_000, 'scrub_idx': 0,
         'pending_seek': False, 'restarts': 0, 'underruns': 0,
         'decode_called_with_pending_seek': 0, 'rebt': 0, 'done': False,
-        'wait_restart': False,
+        'wait_restart': False, 'closes': 0,
     }
     dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
     cop = sym['g_xf2_cop'] | 0x10000000
@@ -5411,6 +5436,9 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
         if addr == 0xf74:
             st['rebt'] = read(0x4001ff34) & 0xff
             uc.emu_stop()
+        elif addr == fn_close:
+            assert not st['in_flight'], 'REPO-051 codec closed with a frame in flight'
+            st['closes'] += 1
         elif addr == fn_decode:
             if st['pending_seek'] and read(engine + 0x1310) == 0:
                 st['decode_called_with_pending_seek'] += 1
@@ -5423,6 +5451,8 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
             if rdy:
                 st['in_flight'] = 0
             uc.reg_write(UC_ARM_REG_R0, rdy)
+        elif addr == 0x9155c and 0xe90000 < uc.reg_read(UC_ARM_REG_SP) <= 0xec0000:
+            uc.emu_stop()  # the worker sleeps a tick: give the producer its turn
         elif addr in (0x4001b410, 0x9155c):  # IRAM_YIELD
             st['now'] += 2500
             put(timer, st['now'])
@@ -5504,7 +5534,7 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
         UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR,
     )
     hook_addrs = [
-        0xf74, fn_decode, fn_ready, 0x4001b410, 0x9155c, 0x4001b5b4, 0x14e8b8,
+        0xf74, fn_close, fn_decode, fn_ready, 0x4001b410, 0x9155c, 0x4001b5b4, 0x14e8b8,
         0x1207d4, 0x4001b400, 0x4001da50, 0x4001b4f0, 0x20c88, ev_sig,
         ev_wait, 0x1204f8,
     ]
@@ -5532,12 +5562,14 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
             cpu.emu_start(pc, stop, count=budget)
             for r in regs:
                 regs[r] = cpu.reg_read(r)
+            if regs[UC_ARM_REG_PC] == 0x9155c:
+                regs[UC_ARM_REG_PC] = regs[UC_ARM_REG_LR] & ~3
 
         for _ in range(8000):
             run_ctx(prod_regs, 60000)
             if st['rebt'] or prod_regs[UC_ARM_REG_PC] == stop:
                 break
-            if read(sym['g_xf2_active']) and (read(queue + 0x1fc0) == 0 or read(sym['g_xf2_sync_uc'])):
+            if read(sym['g_xf2_active']) and (read(queue + 0x1fc0) == 0 or wrk_regs[UC_ARM_REG_PC] != ev_wait):
                 run_ctx(wrk_regs, 120000)
                 if st['rebt']:
                     break
@@ -5552,7 +5584,9 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
     finally:
         for h in hooks:
             cpu.hook_del(h)
+        cpu.mem_write(fn_close, close_code)
 
+    assert st['closes'] == 1, f'REPO-051 stop must close the codec once, got {st["closes"]}'
     assert not st['rebt'], f'REPO-051 Part A unexpected REBT cause={st["rebt"]}'
     assert st['restarts'] == len(scrub_targets_ms), (
         f'REPO-051 Part A expected {len(scrub_targets_ms)} restarts, got {st["restarts"]}')
@@ -5805,10 +5839,13 @@ def repo053_track_end_crossfade_and_detail_crumbs():
         put(codec + 0x2d14, 0)
         obj = read(0x1dc98)
         put(obj + 8, 0)
+        fn_close = (aac_vt + read(aac_vt + 0x08)) & ~3 & 0xffffffff
+        close_code = bytes(cpu.mem_read(fn_close, 4))
         fn_decode = aac_vt + read(aac_vt + 0x0c)
         fn_ready = aac_vt + read(aac_vt + 0x10)
         fn_eof = aac_vt + read(aac_vt + 0x14)
         fn_fbytes = aac_vt + read(aac_vt + 0x20)
+        cpu.mem_write(fn_close, struct.pack('<I', 0xe12fff1e))  # the fake codec has no source to free
         cpu.mem_write(fn_decode, struct.pack('<I', 0xe12fff1e))
         cpu.mem_write(fn_ready, struct.pack('<I', 0xe12fff1e))
         cpu.mem_write(fn_eof, struct.pack('<I', 0xe12fff1e))
@@ -5866,7 +5903,7 @@ def repo053_track_end_crossfade_and_detail_crumbs():
             'next_retire': 0, 'next_sup': t0 + 50_000, 'underruns': 0,
             'rebt': 0, 'frames_total': a_frames_needed,
             'frames_left': a_frames_needed,
-            'track': 'A', 'stop_b': False,
+            'track': 'A', 'stop_b': False, 'closes': 0,
             'decided_seen': False, 'fading_seen': False, 'b_stage6_seen': False,
             'b_commits_after_join': 0, 'a_end_snapshot': 0,
         }
@@ -5906,6 +5943,9 @@ def repo053_track_end_crossfade_and_detail_crumbs():
             if addr == 0xf74:
                 st['rebt'] = read(0x4001ff34) & 0xff
                 uc.emu_stop()
+            elif addr == fn_close:
+                assert not st['in_flight'], 'REPO-053 codec closed with a frame in flight'
+                st['closes'] += 1
             elif addr == fn_decode:
                 if st['frames_left'] > 0:
                     st['frames_left'] -= 1
@@ -5922,6 +5962,8 @@ def repo053_track_end_crossfade_and_detail_crumbs():
                 uc.reg_write(UC_ARM_REG_R0, rdy)
             elif addr == fn_eof:
                 uc.reg_write(UC_ARM_REG_R0, 1 if (st['frames_left'] == 0 and not st['in_flight']) else 0)
+            elif addr == 0x9155c and 0xe90000 < uc.reg_read(UC_ARM_REG_SP) <= 0xec0000:
+                uc.emu_stop()  # the worker sleeps a tick: give the producer its turn
             elif addr in (0x4001b410, 0x9155c):  # IRAM_YIELD
                 st['now'] += 2500
                 put(timer, st['now'])
@@ -5969,7 +6011,7 @@ def repo053_track_end_crossfade_and_detail_crumbs():
             UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR,
         )
         hook_addrs = [
-            0xf74, fn_decode, fn_ready, fn_eof, 0x4001b410, 0x9155c, 0x4001b5b4, 0x14e8b8,
+            0xf74, fn_close, fn_decode, fn_ready, fn_eof, 0x4001b410, 0x9155c, 0x4001b5b4, 0x14e8b8,
             0x1207d4, 0x4001b400, 0x4001da50, 0x4001b4f0, 0x20c88, ev_sig,
             ev_wait, 0x1204f8,
         ]
@@ -5993,6 +6035,8 @@ def repo053_track_end_crossfade_and_detail_crumbs():
                 cpu.emu_start(pc, stop, count=budget)
                 for r in regs:
                     regs[r] = cpu.reg_read(r)
+                if regs[UC_ARM_REG_PC] == 0x9155c:
+                    regs[UC_ARM_REG_PC] = regs[UC_ARM_REG_LR] & ~3
 
             def maybe_supervise():
                 if st['now'] >= st['next_sup']:
@@ -6014,7 +6058,7 @@ def repo053_track_end_crossfade_and_detail_crumbs():
                 run_ctx(prod_regs, 15000)
                 if st['rebt'] or prod_regs[UC_ARM_REG_PC] == stop:
                     break
-                if read(sym['g_xf2_active']) and read(queue + 0x1fc0) == 0:
+                if read(sym['g_xf2_active']) and (read(queue + 0x1fc0) == 0 or wrk_regs[UC_ARM_REG_PC] != ev_wait):
                     run_ctx(wrk_regs, 60000)
                     observe_xf()
                     if st['rebt']:
@@ -6026,6 +6070,8 @@ def repo053_track_end_crossfade_and_detail_crumbs():
             assert not st['rebt'], f'REPO-053 Phase 1 (eligible={eligible_flag}) unexpected REBT {st["rebt"]:#x}'
             assert prod_regs[UC_ARM_REG_PC] == stop, 'REPO-053 Phase 1 Track A did not reach EOF'
             assert read(gxf2 + 0x18) == 1, 'REPO-053 Phase 1 expected a->eof == 1'
+            # Track B cannot open while A still holds the source.
+            assert st['closes'] == 1, f'REPO-053 Track A must close its codec once at EOF, got {st["closes"]}'
             st['a_end_snapshot'] = read(gxf2 + 0x0c)
             a_con_at_eof = read(gxf2 + 0x40)
             assert st['a_end_snapshot'] - a_con_at_eof > 88200, (
@@ -6074,7 +6120,10 @@ def repo053_track_end_crossfade_and_detail_crumbs():
                 run_ctx(prod_regs, 15000)
                 if st['rebt'] or prod_regs[UC_ARM_REG_PC] == stop:
                     break
-                while read(sym['g_xf2_active']) and read(queue + 0x1fc0) == 0:
+                turns = 0
+                while read(sym['g_xf2_active']) and (read(queue + 0x1fc0) == 0 or
+                        (not turns and wrk_regs[UC_ARM_REG_PC] != ev_wait)):
+                    turns += 1
                     run_ctx(wrk_regs, 120000)
                     observe_xf()
                     if st['rebt']:
@@ -6104,6 +6153,7 @@ def repo053_track_end_crossfade_and_detail_crumbs():
             assert st['underruns'] == 0, f'REPO-053 unexpected underruns={st["underruns"]}'
             return mixed, joins, st['b_commits_after_join']
         finally:
+            cpu.mem_write(fn_close, close_code)
             for h in hooks:
                 cpu.hook_del(h)
 
@@ -6381,6 +6431,8 @@ def repo055_start_replay_and_decode_exit_tag():
                 uc.reg_write(UC_ARM_REG_R0, 0)
         elif addr == fn_eof:
             uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x9155c and 0xe90000 < uc.reg_read(UC_ARM_REG_SP) <= 0xec0000:
+            uc.emu_stop()  # the worker sleeps a tick: give the producer its turn
         elif addr in (0x4001b410, 0x9155c):
             st['now'] += 5_000
             put(timer, st['now'])
@@ -6459,6 +6511,8 @@ def repo055_start_replay_and_decode_exit_tag():
             cpu.emu_start(pc, stop, count=budget)
             for r in regs:
                 regs[r] = cpu.reg_read(r)
+            if regs[UC_ARM_REG_PC] == 0x9155c:
+                regs[UC_ARM_REG_PC] = regs[UC_ARM_REG_LR] & ~3
 
         end_t = t0 + 1_200_000
         for _ in range(4000):
@@ -7230,6 +7284,82 @@ def repo057_usb_priority_and_wait_loop_check():
     )
 
 
+def worker_poll_without_wake():
+    """The worker needs no wake from the producer.
+
+    1. A worker with nothing to play sleeps ticks (never the stock mailbox) and
+       returns ready once data is published, with no signal sent.
+    2. A real mailbox message, disarm or session end still returns to stock.
+    REPO-051 and REPO-053 check that a native track closes its codec once.
+    """
+    from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R4
+    put(0x4001ff34, 0)  # REPO-057 ends on a deliberate XF_USB reboot
+    reload_os(0)
+    engine, queue, pool, slots_arr = 0x520000, 0x530000, 0x538000, 0x539000
+    for base, size in ((engine, 0xa000), (queue, 0x2100), (pool, 0x100), (slots_arr, 512)):
+        cpu.mem_write(base, bytes(size))
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    put(pool + 0x1c, 32)
+    put(pool + 0x30, slots_arr)
+    put(queue + 0x1fc0, 1)  # mailbox empty
+    cpu.mem_write(sym['g_xf2_host_state'], b'\x02')
+    put(sym['g_xf2_active'], 1)
+    put(0x60000000, 0x55)
+    uc_audio = sym['g_xf2'] | 0x10000000
+    cpu.mem_write(uc_audio, bytes(0x140))
+    sync = sym['g_xf2_sync_raw'] | 0x10000000
+    cpu.mem_write(sync, bytes(224))
+    state = {'ticks': 0, 'signals': 0, 'after': None}
+
+    def on(uc, addr, size, data):
+        if addr == 0x9155c:
+            state['ticks'] += 1
+            assert read(sync + 32) == 2, 'poll sleep not marked'
+            if state['ticks'] == 5:
+                state['after']()
+            assert state['ticks'] < 50, 'worker never returned'
+        elif addr == 0x111f48:
+            state['signals'] += 1
+
+    saved = {a: bytes(cpu.mem_read(a, 4)) for a in (0x9155c, 0x111f48, 0x642b8)}
+    for a in saved:
+        put(a, 0xe12fff1e)
+    hooks = [cpu.hook_add(UC_HOOK_CODE, on, begin=a, end=a) for a in (0x9155c, 0x111f48)]
+
+    def run(after):
+        state.update(ticks=0, signals=0, after=after)
+        cpu.mem_write(sync, bytes(224))
+        put(queue + 0x1fc0, 1)
+        call(sym['xf2_worker_poll'] | 1, stop, queue)
+        assert state['ticks'] == 5 and state['signals'] == 0, state
+        return cpu.reg_read(UC_ARM_REG_R0)
+
+    def publish():
+        put(uc_audio + 0x08, 4096)  # sources[0].published, written by the other core
+
+    layout = subprocess.check_output(
+        ['arm-none-eabi-nm', str(build / 'gapless.elf')], text=True)
+    assert 'xf2_pump_worker' not in layout
+    try:
+        # xf_audio: one open source with 4096 frames appearing at tick 5.
+        put(uc_audio, 1)
+        put(uc_audio + 0x0c, 1 << 20)
+        put(uc_audio + 0xc0, 1)
+        assert run(publish) == 1, 'published audio did not wake the worker'
+        assert read(sync) == 1 and read(sync + 32) == 0, 'worker not reserved'
+        put(uc_audio + 0x08, 0)
+        assert run(lambda: put(queue + 0x1fc0, 0)) == 0, 'mailbox message ignored'
+        assert run(lambda: put(sym['g_xf2_active'], 0)) == 0, 'session end ignored'
+        put(sym['g_xf2_active'], 1)
+        assert run(lambda: cpu.mem_write(sym['g_xf2_host_state'], b'\x01')) == 0, 'disarm ignored'
+    finally:
+        for h in hooks:
+            cpu.hook_del(h)
+        for a, value in saved.items():
+            cpu.mem_write(a, value)
+    print('PASS worker polls every tick and plays published audio without a wake; mailbox, session end and disarm return to stock')
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -7254,3 +7384,4 @@ if not baseline:
     repo053_track_end_crossfade_and_detail_crumbs()
     repo055_start_replay_and_decode_exit_tag()
     repo057_usb_priority_and_wait_loop_check()
+    worker_poll_without_wake()

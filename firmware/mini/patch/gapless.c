@@ -1251,7 +1251,6 @@ static int xf2_on(void);
 static void __attribute__((target("thumb"),noinline)) xf2_track(void *,uint8_t *ctrl);
 static void __attribute__((target("thumb"),noinline)) xf2_open_mark(uint32_t step);
 static void __attribute__((target("thumb"),noinline)) xf2_decode_tag(uint32_t tag);
-void __attribute__((target("thumb"),noinline)) xf2_pump_worker(void);
 static void __attribute__((target("thumb"),noinline)) xf2_cache_flush(void);
 static void __attribute__((target("thumb"),noinline)) xf2_handback(uint8_t *,uint8_t *);
 static void __attribute__((target("thumb"),noinline)) xf2_clear_gained_marks(void);
@@ -6229,6 +6228,9 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
 #ifdef PATCH_XFADE2
     if (xf2_fs_hooks_armed()) {
         if (xf2_decode(engine, codec, entry, pcm_bytes, &decoded_bytes, pregap_bytes, end_bytes)) {
+            /* No frame is in flight and all PCM is in the arena. Release the
+             * source like the stock loop, or the next track cannot open. */
+            codec_close(codec);
             return;
         }
     } else {
