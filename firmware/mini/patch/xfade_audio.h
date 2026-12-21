@@ -76,35 +76,67 @@ static inline void xf_audio_heard(xf_audio *s,xf_audio_source *b,uint32_t bucket
 #define XF_AUDIO_THUMB
 #define XF_AUDIO_NOINLINE
 #endif
-static inline XF_AUDIO_THUMB int xf_audio_account_ok(const xf_audio *s) {
+typedef struct {
+    uint32_t check_id, side, published, consumed, used, gen1, gen2, end, writer, reader;
+} xf_audio_account_detail;
+static inline XF_AUDIO_THUMB uint32_t xf_audio_account_check(const xf_audio *s, xf_audio_account_detail *out) {
     const volatile xf_audio *vs = s;
     uint32_t g1 = vs->gen;
-    if (g1 & 1u) return 1;
+    if (g1 & 1u) return 0u;
     __asm__ volatile("" ::: "memory");
     uint32_t writer = vs->writer;
     uint32_t reader = vs->reader;
     uint32_t active = writer - reader;
-    uint32_t a_pub = 0, a_con = 0, a_end = 0;
+    uint32_t a_pub = 0, a_con = 0, a_end = 0, a_elig = 0, a_dec = 0;
     uint32_t b_pub = 0, b_con = 0, b_end = 0;
     if (active <= 2u && active > 0u) {
         const volatile xf_audio_source *a = &vs->sources[reader & 1u];
         a_pub = a->published; a_con = a->consumed; a_end = a->end;
+        a_elig = a->eligible; a_dec = a->decided;
         if (active > 1u) {
             const volatile xf_audio_source *b = &vs->sources[(reader + 1u) & 1u];
             b_pub = b->published; b_con = b->consumed; b_end = b->end;
         }
     }
     __asm__ volatile("" ::: "memory");
-    if (vs->gen != g1) return 1;
-    if (active > 2u) return 0;
-    if (!active) return 1;
-    if (a_con > a_pub || a_pub > a_end) return 0;
-    uint32_t u = a_pub - a_con;
-    if (active > 1u) {
-        if (b_con > b_pub || b_pub > b_end) return 0;
-        u += b_pub;
+    uint32_t g2 = vs->gen;
+    if (g2 != g1) return 0u;
+    uint32_t cid = 0u, fail_side = 0u;
+    uint32_t u = (active > 0u && active <= 2u) ? (a_pub - a_con) : 0u;
+    if (active > 2u) {
+        cid = 1u; fail_side = 2u;
+    } else if (active > 0u) {
+        if (a_con > a_pub) { cid = 2u; fail_side = 0u; }
+        else if (a_pub > a_end) { cid = 3u; fail_side = 0u; }
+        else if (active > 1u) {
+            if (b_con > b_pub) { cid = 4u; fail_side = 1u; }
+            else if (b_pub > b_end) { cid = 5u; fail_side = 1u; }
+            else {
+                u += b_pub;
+                if (u > XF_AUDIO_CAP) { cid = 6u; fail_side = 2u; }
+            }
+        } else if (u > XF_AUDIO_CAP) {
+            cid = 6u; fail_side = 0u;
+        }
     }
-    return u <= XF_AUDIO_CAP;
+    if (cid && out) {
+        uint32_t act_c = active > 3u ? 3u : active;
+        out->check_id = cid;
+        out->side = (fail_side & 3u) | (act_c << 2) | ((reader & 1u) << 4) |
+            ((writer & 1u) << 5) | ((a_elig != 0u) << 6) | ((a_dec != 0u) << 7);
+        out->published = (fail_side == 1u) ? b_pub : a_pub;
+        out->consumed = (fail_side == 1u) ? b_con : a_con;
+        out->used = u;
+        out->gen1 = g1;
+        out->gen2 = g2;
+        out->end = (fail_side == 1u) ? b_end : a_end;
+        out->writer = writer;
+        out->reader = reader;
+    }
+    return cid;
+}
+static inline XF_AUDIO_THUMB int xf_audio_account_ok(const xf_audio *s) {
+    return xf_audio_account_check(s, 0) == 0u;
 }
 static inline XF_AUDIO_THUMB uint32_t xf_audio_used(const xf_audio *s) {
     uint32_t active=s->writer-s->reader;

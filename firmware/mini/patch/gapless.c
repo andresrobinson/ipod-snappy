@@ -868,6 +868,9 @@ static uint16_t loudness_lookup_album_slot(uint32_t tid) {
     return 0u;
 }
 
+#ifdef PATCH_XFADE2
+__attribute__((target("thumb")))
+#endif
 uint8_t loudness_lookup_fmt_sr(uint32_t tid) {
     if (tid == 0u || g_lt == (loud_tables_t *)0) return 0u;
     uint16_t tlo = (uint16_t)(tid & 0xffffu);
@@ -1224,7 +1227,15 @@ static int xf2_usb_range(uint32_t,uint32_t);
 /* Hook at 0x000a3ecc (replaces bl 0xd56b8): auto-select Album vs Track Sound Check.
  * Note: 100% RAM-only (zero disk I/O at track start so continuous gapless joins never stall).
  */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) set_soundcheck_body(void *player, uint32_t stock_sc, uint8_t *ctrl);
 int hook_set_soundcheck_impl(void *player, uint32_t stock_sc, uint8_t *ctrl) {
+    return set_soundcheck_body(player, stock_sc, ctrl);
+}
+static int __attribute__((target("thumb"),noinline)) set_soundcheck_body(void *player, uint32_t stock_sc, uint8_t *ctrl) {
+#else
+int hook_set_soundcheck_impl(void *player, uint32_t stock_sc, uint8_t *ctrl) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && ctrl != (uint8_t *)0) {
         loudness_flush_pending();
         const uint8_t *prefs = *(const uint8_t *const *)ctrl;
@@ -1516,7 +1527,15 @@ void hook_mhit_parsed(uint8_t *mhit, uint32_t read_len, uint32_t hdr_len) {
 #ifdef PATCH_GAPLESS
 
 /* ---- Hook 2: location MHOD parser (0x000b2104, replaces bl 0x000a693c STOCK_SET_LOCATION) ---- */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) location_parsed_body(void *track, const char *path, uint32_t len);
 int hook_location_parsed(void *track, const char *path, uint32_t len) {
+    return location_parsed_body(track, path, len);
+}
+static int __attribute__((target("thumb"),noinline)) location_parsed_body(void *track, const char *path, uint32_t len) {
+#else
+int hook_location_parsed(void *track, const char *path, uint32_t len) {
+#endif
     ensure_bss_init();
     if (g_pending_samplecount > 0u && path != (const char *)0 && len > 0u) {
         uint32_t key = hash_path_ascii_len(path, len);
@@ -2340,7 +2359,12 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
         if (cdb[2] == 'C' && cdb[3] == 'L' && cdb[4] == 'R' && cdb[5] == 'F') {
             XF_BOOT_FAULT = 0;
             if ((XF2_PLAY ^ XF2_FAULT_TAG) <= XF_FAULT_MAX) XF2_PLAY = 0;
-            *xf2_fault_slot() = 0;
+            volatile uint32_t *slot = xf2_fault_slot();
+            slot[0] = 0;
+            for (unsigned i = 0; i < XF2_DETAIL_WORDS; i++) {
+                slot[1u + i] = 0;
+                g_xf2_boot_detail[i] = 0;
+            }
             return 0u;
         }
         if (cdb[2] == 'X' && cdb[3] == 'F' && cdb[4] == '2' && cdb[5] == 'D') {
@@ -2354,7 +2378,7 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             return 0u;
         }
         if (cdb[2] == 0x58u && cdb[3] == 0x46u && cdb[4] == 0x32u && cdb[5] == 0x53u) {
-            uint32_t reply[12];
+            uint32_t reply[12u + XF2_DETAIL_WORDS];
             if (g_xf2_disarming) xf2_host_scsi_disarm();
             uint32_t irq = xf2_host_irq_save();
             xf2_host_poll_ui_ready();
@@ -2391,6 +2415,8 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             if (fault)
                 counts = (counts & ~255u) | 128u | live | (fault << 1);
             reply[11] |= counts; /* reason is 0 or 1 */
+            for (unsigned i = 0; i < XF2_DETAIL_WORDS; i++)
+                reply[12u + i] = fault ? g_xf2_boot_detail[i] : 0u;
             STOCK_CACHE_FLUSH();
             void *bot = *(void **)((uint8_t *)cmd_obj + 0x08u);
             uint32_t sent = STOCK_USB_BOT_SEND(
@@ -2584,13 +2610,19 @@ uint32_t hook_boot_init(const char *name, void (*fn)(void), uint32_t arg,
     force_bss_init();
 #ifdef PATCH_XFADE2
     volatile uint32_t *slot = xf2_fault_slot();
-    uint32_t fault = *slot;
-    *slot = 0;
+    uint32_t fault = slot[0];
+    uint32_t dtag = slot[1];
+    slot[0] = 0;
     XF_BOOT_FAULT = 0;
     XF2_PLAY = 0;
     if ((fault ^ XF2_FAULT_TAG) - 1u < XF_FAULT_MAX) {
         XF_BOOT_FAULT = fault;
+        if ((dtag & 0xffffff00u) == XF2_DETAIL_TAG) {
+            for (unsigned i = 0; i < XF2_DETAIL_WORDS; i++)
+                g_xf2_boot_detail[i] = slot[1u + i];
+        }
     }
+    for (unsigned i = 0; i < XF2_DETAIL_WORDS; i++) slot[1u + i] = 0;
 #endif
 #ifdef PATCH_HEAP_DIAG9
     heap9_sample(1u); /* early boot; tail site is lazy, recorded separately */
@@ -2850,7 +2882,15 @@ static void draw_top_right_star(int liked) {
 #endif /* PATCH_NOWPLAYING */
 
 /* Hook at all 7 'View' callers of 0x0006f6a0 (creation + layout + resize) */
+#ifdef PATCH_XFADE2
+static const void * __attribute__((target("thumb"),noinline)) get_view_res_body(uint32_t tag, int res_id);
 const void *hook_get_view_res(uint32_t tag, int res_id) {
+    return get_view_res_body(tag, res_id);
+}
+static const void * __attribute__((target("thumb"),noinline)) get_view_res_body(uint32_t tag, int res_id) {
+#else
+const void *hook_get_view_res(uint32_t tag, int res_id) {
+#endif
     const void *p = STOCK_GET_VIEW_RES(tag, res_id);
     if (g_boot_inited == 0xCAFEBABEu) {
         if (p == (const void *)0x001ae6f8u || (tag == 0x56696577u && res_id == 0x2633)) {
@@ -3095,7 +3135,15 @@ static const uint32_t k_menu_hold_popup_4[] = {
 #endif
 
 /* Hook at 0x00091e2c inside key-hold timer task (replaces bl 0x000a5ea4 PostEvent) */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) hold_post_event_body(void *ev, int is_isr);
 void hook_hold_post_event(void *ev, int is_isr) {
+    hold_post_event_body(ev, is_isr);
+}
+static void __attribute__((target("thumb"),noinline)) hold_post_event_body(void *ev, int is_isr) {
+#else
+void hook_hold_post_event(void *ev, int is_isr) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && ev != (void *)0) {
         uint32_t *w = (uint32_t *)ev;
         uint32_t ev_type = w[0];
@@ -3119,7 +3167,15 @@ void hook_hold_post_event(void *ev, int is_isr) {
     STOCK_POST_EVENT(ev, is_isr);
 }
 
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) hw_key_body(int keycode, int is_down, int is_isr);
 void hook_hw_key(int keycode, int is_down, int is_isr) {
+    hw_key_body(keycode, is_down, is_isr);
+}
+static void __attribute__((target("thumb"),noinline)) hw_key_body(int keycode, int is_down, int is_isr) {
+#else
+void hook_hw_key(int keycode, int is_down, int is_isr) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && keycode == KEY_SELECT) {
         if (is_down) {
             g_hold_sel_consumed = 0u;
@@ -3615,7 +3671,15 @@ void hook_hold_timer_start(void *timer, uint32_t ms) {
 }
 
 /* Patched into NowPlaying vtable slot +0x24 (0x0002633c -> replaces 0x0007d060) */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) nowplaying_event_body(uint8_t *np, void *event);
 int hook_nowplaying_event(uint8_t *np, void *event) {
+    return nowplaying_event_body(np, event);
+}
+static int __attribute__((target("thumb"),noinline)) nowplaying_event_body(uint8_t *np, void *event) {
+#else
+int hook_nowplaying_event(uint8_t *np, void *event) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && g_rate_toggle_pending) {
         g_rate_toggle_pending = 0u;
         if (is_nowplaying_visible(np) && (PP5020_USEC_TIMER - g_rate_toggle_tick) < 3000000u) {
@@ -3911,7 +3975,15 @@ void hook_set_menu_mask(void *prefs, uint32_t mask) {
     ((void (*)(void *, uint32_t))0x000c4358)(prefs, mask);
 }
 
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((target("thumb"),noinline)) get_menu_bit_body(uint32_t str_id);
 uint32_t hook_get_menu_bit(uint32_t str_id) {
+    return get_menu_bit_body(str_id);
+}
+static uint32_t __attribute__((target("thumb"),noinline)) get_menu_bit_body(uint32_t str_id) {
+#else
+uint32_t hook_get_menu_bit(uint32_t str_id) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu) {
 #ifdef PATCH_SHUFFLELIKED
         if (str_id == STR_SHUFFLE_LIKED_ID) {
@@ -4313,7 +4385,18 @@ int hook_is_same_queue(void *db, int idx, uint8_t *is_same) {
 }
 
 /* Hook at 0x0008c678 inside RunTCmd (replaces bl 0x00097b98) */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("arm"),noinline)) xf2_slide_popup_arm(void *mgr) {
+    STOCK_SLIDE_TO_VIEW(mgr, 0x261a, 1u, 30u, 300u);
+}
+static uint32_t __attribute__((target("thumb"),noinline)) run_tcmd_body(uint32_t cmd, void *args);
 uint32_t hook_run_tcmd(uint32_t cmd, void *args) {
+    return run_tcmd_body(cmd, args);
+}
+static uint32_t __attribute__((target("thumb"),noinline)) run_tcmd_body(uint32_t cmd, void *args) {
+#else
+uint32_t hook_run_tcmd(uint32_t cmd, void *args) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu) {
 #ifdef PATCH_HOLDSELECT
         if (cmd == CMD_HOLD_POPUP) {
@@ -4329,7 +4412,11 @@ uint32_t hook_run_tcmd(uint32_t cmd, void *args) {
                 }
                 STOCK_APPMGR_SET_STR(app, 0x261fu, STR_POPUP_TITLE_ID);
                 STOCK_APPMGR_BIND_KEY(app, 3u, (uint32_t)KEY_MENU, 0x1ac2u);
+#ifdef PATCH_XFADE2
+                xf2_slide_popup_arm(mgr);
+#else
                 STOCK_SLIDE_TO_VIEW(mgr, 0x261a, 1u, 30u, 300u);
+#endif
                 void *menu_view = *(void **)(mgr + 0x24u);
                 if (menu_view != (void *)0) {
                     STOCK_LOAD_MENU_RES(menu_view, MENU_HOLD_POPUP);

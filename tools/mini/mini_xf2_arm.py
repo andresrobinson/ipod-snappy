@@ -29,10 +29,88 @@ def vendor42(tag: bytes) -> bytes:
     return bytes([0xF7, 0x42]) + tag + bytes(4)
 
 
+DETAIL_TAG = 0x58464400  # "XFD\0"
+CHECK_NAMES = {
+    1: "active_gt_2",
+    2: "a_consumed_gt_published",
+    3: "a_published_gt_end",
+    4: "b_consumed_gt_published",
+    5: "b_published_gt_end",
+    6: "used_gt_cap",
+}
+SITE_NAMES = {
+    1: "supervise_irq",
+    2: "worker_ready",
+    3: "worker_process",
+    4: "decode_pre_publish",
+    5: "decode_post_publish",
+}
+
+
+def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
+    if len(words) < 10 or (words[0] & 0xFFFFFF00) != DETAIL_TAG:
+        return None
+    cause = words[0] & 0xFF
+    info = words[1]
+    if cause == 0x1A:
+        cid = info & 0xFF
+        site = (info >> 8) & 0xFF
+        side_bits = (info >> 16) & 0xFF
+        stage = (info >> 24) & 0xFF
+        fail_side = side_bits & 3
+        return {
+            "cause": cause,
+            "check_id": cid,
+            "check_name": CHECK_NAMES.get(cid, f"unknown_{cid}"),
+            "site": site,
+            "site_name": SITE_NAMES.get(site, f"unknown_{site}"),
+            "side": "B" if fail_side == 1 else ("both" if fail_side == 2 else "A"),
+            "active": (side_bits >> 2) & 3,
+            "reader_slot": (side_bits >> 4) & 1,
+            "writer_slot": (side_bits >> 5) & 1,
+            "eligible": (side_bits >> 6) & 1,
+            "decided": (side_bits >> 7) & 1,
+            "stage": stage,
+            "timestamp_us": words[2],
+            "published": words[3],
+            "consumed": words[4],
+            "used": words[5],
+            "gen1": words[6],
+            "gen2": words[7],
+            "end": words[8],
+            "writer": words[9] & 0xFFFF,
+            "reader": (words[9] >> 16) & 0xFFFF,
+        }
+    if cause == 0x17:
+        flags = words[8]
+        return {
+            "cause": cause,
+            "native": info & 1,
+            "eng_2994": (info >> 8) & 0xFF,
+            "stage": (info >> 24) & 0xFF,
+            "timestamp_us": words[2],
+            "retire_count": words[3],
+            "stalled_position": words[4],
+            "last_retire_us": words[5],
+            "audio_since_us": words[6],
+            "dma_commits": words[7],
+            "dma_started": flags & 1,
+            "dma_paused": (flags >> 1) & 1,
+            "busy": (flags >> 2) & 1,
+            "sleeping": (flags >> 3) & 1,
+            "polling": (flags >> 4) & 1,
+            "pool_wait": (flags >> 5) & 1,
+            "active": (flags >> 6) & 1,
+            "stock_track": (flags >> 7) & 1,
+            "ui_pos": words[9],
+        }
+    return {"cause": cause, "raw": list(words)}
+
+
 def read_status(sg: str, *, timeout_ms=5000) -> dict:
-    raw = c.sg_exec(sg, vendor42(b"XF2S"), rx_len=48, timeout_ms=timeout_ms)
+    raw = c.sg_exec(sg, vendor42(b"XF2S"), rx_len=88, timeout_ms=timeout_ms)
     if len(raw) < 48:
-        raise RuntimeError(f"truncated status ({len(raw)} bytes, expected 48)")
+        raise RuntimeError(f"truncated status ({len(raw)} bytes, expected 48 or 88)")
     magic, flags = struct.unpack_from("<2I", raw)
     if magic != MAGIC:
         raise RuntimeError(f"bad magic 0x{magic:08x} (XFADE2 host-arm build?)")
@@ -40,7 +118,8 @@ def read_status(sg: str, *, timeout_ms=5000) -> dict:
     cov = struct.unpack_from("<8I", raw, 16)
     fault = (cov[7] >> 1) & 31 if cov[7] & 128 else 0
     prev_boot_fault = fault if (cov[7] & 192) == 128 else 0
-    return {
+    detail = decode_fault_detail(struct.unpack_from("<10I", raw, 48)) if len(raw) >= 88 else None
+    out = {
         "armed": flags & 1,
         "ui_menu_up": (flags >> 8) & 1,
         "arm_req": (flags >> 16) & 1,
@@ -66,6 +145,9 @@ def read_status(sg: str, *, timeout_ms=5000) -> dict:
         "last_fault": fault,
         "prev_boot_fault": prev_boot_fault,
     }
+    if detail is not None:
+        out["fault_detail"] = detail
+    return out
 
 
 def clear_fault(sg: str, *, timeout_ms=5000) -> None:

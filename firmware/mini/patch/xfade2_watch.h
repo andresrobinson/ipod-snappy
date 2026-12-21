@@ -8,6 +8,11 @@ enum xf2_fault {
 };
 #define XF_FAULT_MAX XF_SEEK
 #define XF2_FAULT_TAG 0x5846e000u
+#define XF2_DETAIL_TAG 0x58464400u
+#define XF2_DETAIL_WORDS 10u
+static uint32_t g_xf2_boot_detail[XF2_DETAIL_WORDS];
+static uint32_t g_xf2_acct_fail_gen, g_xf2_acct_fail_us;
+static uint8_t g_xf2_acct_fail_pending;
 static volatile uint32_t g_xf2_open_at, g_xf2_opening;
 static volatile uint32_t g_xf2_open_step, g_xf2_open_step_at, g_xf2_open_step_mask;
 static volatile uint8_t *volatile g_xf2_open_engine;
@@ -33,6 +38,7 @@ typedef struct {
     uint32_t sleeping __attribute__((aligned(32)));
     uint32_t polling __attribute__((aligned(32)));
     uint32_t pool_wait __attribute__((aligned(32)));
+    uint32_t flush_ack __attribute__((aligned(32)));
     uint32_t pad[7];
 } __attribute__((aligned(32))) xf2_sync_t;
 static xf2_sync_t g_xf2_sync_raw __attribute__((used,aligned(32)));
@@ -42,6 +48,7 @@ extern volatile xf2_sync_t g_xf2_sync_uc;
 #define g_xf2_sleeping  (g_xf2_sync_uc.sleeping)
 #define g_xf2_polling   (g_xf2_sync_uc.polling)
 #define g_xf2_pool_wait (g_xf2_sync_uc.pool_wait)
+#define g_xf2_flush_ack (g_xf2_sync_uc.flush_ack)
 /* Isolate the uncached enable from dirty BSS and cached writers. The
  * loader supplies zero even before force_bss_init. Keep outstanding
  * transactions covered until the final DSAR acknowledgement. */
@@ -68,6 +75,10 @@ static volatile uint32_t * __attribute__((target("arm"),noinline)) xf2_fault_slo
     __asm__ volatile("" ::: "memory");
     return slot;
 }
+static void __attribute__((target("thumb"),noinline)) xf2_write_detail(const uint32_t *d) {
+    volatile uint32_t *slot = xf2_fault_slot();
+    for (unsigned i = 0; i < XF2_DETAIL_WORDS; i++) slot[1u + i] = d[i];
+}
 #define XF_PUBLISH_SINCE XF2_COP_WATCH[1]
 #define XF_BOOT_FAULT (&XF2_WATCH_LIVE)[5]
 #define XF_XHNG (&XF2_WATCH_LIVE)[3]
@@ -80,12 +91,13 @@ static uint8_t g_xf2_adv_n;
 static volatile uint8_t *volatile g_audio_engine;
 static volatile uint32_t g_audio_since;
 static void __attribute__((target("thumb"))) xf2_audio_watch(uint32_t now);
-static void __attribute__((target("thumb"),noinline)) xf2_check_account(void);
+static void __attribute__((target("thumb"),noinline)) xf2_check_account(uint32_t site);
 
 static void xf2_watch_stop(void) {
     XF2_WATCH_LIVE=0;
     g_audio_engine=0;
     g_audio_since=0;
+    g_xf2_acct_fail_pending=0;
     g_xf2_adv_n=0;
     g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
     XF_XHNG=0;
@@ -101,6 +113,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_watch_start(void) {
         !(XF_REG(0x60005000u)&0x80000000u))
         return 0;
     XF_BOOT_FAULT=XF_PUBLISH_SINCE=XF_COP_SINCE=0;
+    g_xf2_acct_fail_pending=0;
     g_xf2_adv_n=0;
     g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
     g_xf2_tick=g_xf2_ui_at=now;
@@ -172,7 +185,7 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
         else if(now-g_xf2_usb_at>XF2_STALL_US)xf2_trip(XF_USB);
     }
     xf2_audio_watch(now);
-    if(g_xf2_active && !g_xf2_disarming)xf2_check_account();
+    if(g_xf2_active && !g_xf2_disarming)xf2_check_account(1u);
     if(g_xf2_stock_loop) {
         uint8_t state=g_xf2_stock_loop[0x2994];
         if(state==1 || state==2)g_xf2_worker_at=now;
