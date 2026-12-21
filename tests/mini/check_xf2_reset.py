@@ -1008,6 +1008,144 @@ def song_prime_and_recovery():
     print('PASS real-song 0x233a72d0 CPU+COP+worker >5 s playback, 0 spurious wakes, sleep/watchdog checks')
 
 
+def diag_snapshot_readonly():
+    """Verify F7 42 XF2D returns all live fields, is read-only, and works during a stall."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'mini'))
+    import mini_xf2_diag as diag_mod
+
+    put(0x70000000, 0x32 << 16)
+    reload_os(0)
+
+    def fetch_xf2d():
+        cpu.mem_write(cmd, bytes(12) + b'\xf7BXF2D' + bytes(16))
+        call(0xa7984, 0xddef0, 0, cmd)
+        buf = cpu.reg_read(UC_ARM_REG_R1) & 0xfffffff
+        length = cpu.reg_read(UC_ARM_REG_R2)
+        assert length == diag_mod.DIAG_SIZE, f'unexpected XF2D len {length}'
+        # g_xf2_diag is written through the uncached alias (0x10000000 | addr)
+        raw = bytes(cpu.mem_read(buf | 0x10000000, length))
+        return diag_mod.decode_diag(raw)
+
+    # 1. Callable at idle (unarmed, engine == NULL)
+    idle = fetch_xf2d()
+    assert idle['magic'] == 'XF2D' and idle['version'] == 1 and idle['size'] == 360
+    assert idle['eng_2994'] == 0xffffffff and idle['watch_live'] == 0 and idle['host_state'] == 0
+
+    # 2. Arm and construct a stalled playback state (with busy=1, disarming=1, active=1)
+    start = 0x2000000
+    put(timer, start)
+    put(0x60004020, 1)
+    put(0x6000402c, 0)
+    put(0x60005000, 0x80000000)
+    put(watch + 8, start | 1)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+
+    engine = 0x520000
+    queue = 0x530000
+    pool = 0x534000
+    slots = 0x538000
+    cpu.mem_write(engine, bytes(0xa000))
+    cpu.mem_write(queue, bytes(0x200))
+    cpu.mem_write(pool, bytes(0x100))
+    cpu.mem_write(slots, bytes(0x100))
+    put(engine + 0x2e80, queue)
+    put(engine + 0x1940, 1)
+    put(engine + 0x28, 0)
+    cpu.mem_write(engine + 0x2994, b'\x00')
+    put(engine + 0x2e08, 3008)
+    put(engine + 0x1954, 3)
+    put(engine + 0x90c8, 4096)
+    put(queue + 0xe0, 0)
+    put(queue + 0x60, pool)
+    put(pool + 0x1c, 4)
+    put(pool + 0x2c, 4096)
+    put(pool + 0x30, slots)
+    cpu.mem_write(slots + 8, b'\x09')
+    cpu.mem_write(slots + 24, b'\x09')
+
+    put(sym['g_audio_engine'], engine)
+    put(sym['g_dev_ctl'] + 24, 0x233a72d0)
+    put(sym['g_dev_ctl'] + 40, engine)
+    put(sym['g_host_overlay'], 0x26340000)
+    put(sym['g_xf2_active'], 1)
+    put(sym['g_xf2_busy'], 1)
+    put(sym['g_xf2_sleeping'], 1)
+    put(sym['g_xf2_polling'], 1)
+    cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+    cpu.mem_write(sym['g_xf2_disarming'], b'\x01')
+    put(sym['g_audio_since'], (start + 100) | 1)
+    put(sym['g_xf2_worker_at'], start + 200)
+    put(sym['g_xf2_decode_at'], start + 300)
+    put(sym['g_xf2_open_at'], start + 400)
+
+    cop = sym['g_xf2_cop'] | 0x10000000
+    put(cop, 1)
+    put(cop + 4, 17)
+    put(cop + 12, 1)
+    put(cop + 16, 2)
+    dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
+    put(dma_diag, 9)
+    put(dma_diag + 4, start + 500)
+    put(dma_diag + 8, start + 600)
+
+    prod = sym['g_xf2_prod_diag']
+    put(prod, 42)
+    put(prod + 4, 172032)
+    put(prod + 8, 167936)
+    put(prod + 12, 41)
+    put(prod + 16, 7)
+    cpu.mem_write(prod + 20, bytes([1, 0, 6, 0]))
+
+    # Record stage transitions via xf2_play
+    for idx, st in enumerate((1, 2, 3, 4, 5, 6)):
+        put(timer, start + 1000 + idx * 100)
+        call(sym['xf2_play'] | 1, stop, st)
+
+    put(timer, start + 9000)
+    # Snapshot watched state before XF2D to verify strictly read-only behavior
+    watch_before = bytes(cpu.mem_read(watch, 24))
+    cop_before = bytes(cpu.mem_read(cop, 32))
+    eng_before = bytes(cpu.mem_read(engine, 0x3000))
+    state_syms = [
+        'g_xf2_host_state', 'g_xf2_disarming', 'g_xf2_producing', 'g_xf2_active',
+        'g_xf2_busy', 'g_xf2_sleeping', 'g_xf2_polling', 'g_audio_since',
+        'g_xf2_worker_at', 'g_xf2_decode_at', 'g_xf2_open_at', 'g_xf2_polls',
+    ]
+    before_vals = {k: read(sym[k]) for k in state_syms}
+
+    snap = fetch_xf2d()
+
+    assert bytes(cpu.mem_read(watch, 24)) == watch_before
+    assert bytes(cpu.mem_read(cop, 32)) == cop_before
+    assert bytes(cpu.mem_read(engine, 0x3000)) == eng_before
+    for k, v in before_vals.items():
+        assert read(sym[k]) == v, f'XF2D mutated {k}: {v:#x} -> {read(sym[k]):#x}'
+
+    assert snap['now_us'] == start + 9000
+    assert snap['pool_slot_bytes'] == 4096 and snap['engine_slot_bytes'] == 4096
+    assert snap['pool_slots'] == 4 and snap['slots_primed'] == 3 and snap['pool_ready'] == 2
+    assert snap['dma_started'] == 1 and snap['dma_paused'] == 0
+    assert snap['dma_retire_count'] == 9 and snap['dma_last_retire_us'] == start + 500
+    assert snap['dma_underruns'] == 2
+    assert snap['eng_2994'] == 0 and snap['eng_2e08'] == 3008 and snap['cur_tid'] == 0x233a72d0
+    assert snap['audio_engine'] == engine and snap['cur_engine'] == engine
+    assert snap['frames_decoded'] == 42 and snap['bytes_read'] == 172032
+    assert snap['last_read_off'] == 167936 and snap['file_chunk_idx'] == 41
+    assert snap['wake_count'] == 7
+    assert snap['producing'] == 1 and snap['busy'] == 1 and snap['sleeping'] == 1
+    assert snap['active'] == 1 and snap['polling'] == 1 and snap['disarming'] == 1
+    assert snap['host_state'] == 2 and snap['flight'] == 1 and snap['wr_minus_rd'] == 6
+    assert snap['watch_live'] == 1 and snap['audio_since'] == ((start + 100) | 1)
+    assert snap['worker_at'] == start + 200 and snap['decode_at'] == start + 300
+    assert snap['open_at'] == start + 400
+    assert snap['cop0_gate'] == 1 and snap['cop1_frames'] == 17 and snap['cop3_dma_gate'] == 1
+    assert snap['cop_last_publish_us'] == start + 600
+    assert snap['last_play_stage'] == 6 and snap['stage_ring_total'] == 6
+    assert [e['stage'] for e in snap['stage_ring']] == [1, 2, 3, 4, 5, 6]
+    print('PASS XF2D read-only diagnostic snapshot (idle + stalled, zero mutations)')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -1017,3 +1155,4 @@ if not baseline:
     abort_and_fault_hygiene()
     freeze_watch_and_disarm()
     song_prime_and_recovery()
+    diag_snapshot_readonly()

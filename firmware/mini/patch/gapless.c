@@ -1142,7 +1142,15 @@ int hook_mhod_str_read(void *reader, void *buf, uint32_t len) {
 }
 
 /* Hook at 0x000b0a30 (replaces bl 0x3134c): read & hash MHOD 22 (Album Artist) */
+#ifdef PATCH_XFADE2
+static int __attribute__((target("thumb"),noinline)) mhod_skip_body(void *, int32_t);
 int hook_mhod_skip(void *file, int32_t skip) {
+    return mhod_skip_body(file, skip);
+}
+static int mhod_skip_body(void *file, int32_t skip) {
+#else
+int hook_mhod_skip(void *file, int32_t skip) {
+#endif
     if (g_boot_inited == 0xCAFEBABEu && g_loud_cur_mhod_type == 22u && skip > 16) {
         uint32_t hdr[4];
         uint32_t n = 16u;
@@ -2054,7 +2062,7 @@ static void __attribute__((noinline)) xf2_xhng(unsigned type) {
     if (type==XF_WORKER) {
         g_xf2_worker_at=g_xf2_ui_at;
         g_xf2_busy=1;
-        __asm__ volatile("mov r4,#0\nldr pc,=0x151324" ::: "r4","memory");
+        __asm__ volatile("mov r4,#0\nldr pc,=0x151324\n.ltorg" ::: "r4","memory");
         __builtin_unreachable();
     }
     if (type==XF_DECODER) hook_decode_loop(0,0);
@@ -2265,6 +2273,15 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             XF_BOOT_FAULT = 0;
             if ((XF2_PLAY ^ XF2_FAULT_TAG) <= XF_ABORT) XF2_PLAY = 0;
             *xf2_fault_slot() = 0;
+            return 0u;
+        }
+        if (cdb[2] == 'X' && cdb[3] == 'F' && cdb[4] == '2' && cdb[5] == 'D') {
+            uint32_t len = 0;
+            const void *buf = xf2_diag_snapshot(&len);
+            void *bot = *(void **)((uint8_t *)cmd_obj + 0x08u);
+            uint32_t sent = STOCK_USB_BOT_SEND(bot, buf, len);
+            *(uint32_t *)((uint8_t *)cmd_obj + 0x04u) += sent;
+            *(uint32_t *)((uint8_t *)cmd_obj + 0x1cu) = (sent != len) ? 1u : 0u;
             return 0u;
         }
         if (cdb[2] == 0x58u && cdb[3] == 0x46u && cdb[4] == 0x32u && cdb[5] == 0x53u) {
@@ -2780,7 +2797,15 @@ static uint32_t hash_lcd_body(void) {
  * Stock 0xbd464 returns immediately when c != 0 (offscreen / locked port);
  * fast-exit here too so per-glyph offscreen draws pay zero hook overhead.
  */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) lcd_blit_body(void *, int32_t *, int);
 void hook_lcd_blit(void *a, int32_t *rect, int c) {
+    lcd_blit_body(a, rect, c);
+}
+static void lcd_blit_body(void *a, int32_t *rect, int c) {
+#else
+void hook_lcd_blit(void *a, int32_t *rect, int c) {
+#endif
     if (c != 0) {
         return;
     }
@@ -4641,8 +4666,19 @@ __attribute__((naked)) void hook_browse_begin(void) {
 
 typedef uint32_t (*fn_get_track_str_t)(void *, const uint16_t **, uint32_t *);
 
+#ifdef PATCH_XFADE2
+static uint32_t __attribute__((target("thumb"),noinline)) browse_get_str_body(
+    void *, const uint16_t **, uint32_t *, fn_get_track_str_t);
 uint32_t hook_browse_get_str_impl(void *entry, const uint16_t **out_str,
                                   uint32_t *out_len, fn_get_track_str_t fn) {
+    return browse_get_str_body(entry, out_str, out_len, fn);
+}
+static uint32_t browse_get_str_body(void *entry, const uint16_t **out_str,
+                                    uint32_t *out_len, fn_get_track_str_t fn) {
+#else
+uint32_t hook_browse_get_str_impl(void *entry, const uint16_t **out_str,
+                                  uint32_t *out_len, fn_get_track_str_t fn) {
+#endif
     if (g_boot_inited != 0xCAFEBABEu) {
         return fn(entry, out_str, out_len);
     }

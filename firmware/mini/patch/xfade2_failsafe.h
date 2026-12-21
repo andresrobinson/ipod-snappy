@@ -47,7 +47,18 @@ static uint32_t g_xf2_disarm_since;
 extern uint32_t __play_stage;
 #define XF2_PLAY (*(volatile uint32_t *)((uintptr_t)&__play_stage | 0x10000000u))
 #define XF2_PLAY_TAG 0x58465000u
-static inline void xf2_play(unsigned stage) { XF2_PLAY = XF2_PLAY_TAG | stage; }
+typedef struct {
+    uint32_t stage;
+    uint32_t usec;
+} xf2_stage_entry_t;
+static volatile xf2_stage_entry_t g_xf2_stage_ring[16];
+static volatile uint32_t g_xf2_stage_total;
+static void __attribute__((target("thumb"),noinline)) xf2_play(unsigned stage) {
+    uint32_t idx = g_xf2_stage_total++;
+    g_xf2_stage_ring[idx & 15u].stage = stage;
+    g_xf2_stage_ring[idx & 15u].usec = (*(volatile uint32_t *)0x60005010u);
+    XF2_PLAY = XF2_PLAY_TAG | stage;
+}
 extern uint32_t __arm_stage;
 #define XF2_STAGE (*(volatile uint32_t *)((uintptr_t)&__arm_stage | 0x10000000u))
 #define XF2_STAGE_TAG 0x58463200u
@@ -63,6 +74,7 @@ int xf2_host_playback_active(void);
 int xf2_host_xf2_busy(void);
 void xf2_host_finish_disarm(void);
 void xf2_xf2s_cov_fill(uint32_t *dst);
+const void *xf2_diag_snapshot(uint32_t *out_len);
 
 static int xf2_fs_hooks_armed(void) {
 #ifndef PATCH_XFADE2_FAILSAFE

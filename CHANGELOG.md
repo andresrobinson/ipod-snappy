@@ -32,6 +32,7 @@
 
 ## Mini 0.5.2
 
+- Add read-only `F7 42 XF2D` diagnostic snapshot (360-byte v1 binary struct with PCM queue, DMA, engine, producer/decoder, watchdog, COP, and 16-entry stage-transition ring) and `tools/mini/mini_xf2_diag.py` (`--watch N` JSONL sampler) to the experimental XF2 build.
 - Gate `xf2_signal_ready` on `g_xf2_sleeping && xf_audio_available() != 0` so post-prime publication gaps do not spuriously wake the sleeping worker, and refresh `g_xf2_worker_at` in `xf2_supervise` during legitimate mailbox sleep (`!g_xf2_busy && g_xf2_sleeping`) so waiting on the producer does not falsely trip `XF_WORKER`.
 - Fix the XF2 post-prime publication-gap freeze (`xf2_worker_ready` now sleeps on its stock mailbox instead of busy-yielding into `XF_GAP`), fix `xf2_prepare_next` path hashing to use the stock 55-char (`0x37`) limit for longer filenames, and make `xf2_abort_wait` always trigger REBT with the exact cause recorded so no armed stall can disarm into a frozen player.
 - Make the XF2 audio-progress watchdog (`0x17`) fire for any armed playing stall after 1.5 s regardless of DMA-started, DMA-paused, polling or `g_audio_engine` gates, and make host `F7 42 DSAR` always disarm immediately without rebooting even while stalled.

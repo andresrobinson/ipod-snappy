@@ -25,6 +25,13 @@ void *memcpy(void *dst,const void *src,unsigned count) {
 /* Isolated uncached CPU->COP control and COP->CPU acknowledgment line. */
 static uint32_t g_xf2_cop[8] __attribute__((aligned(32)));
 #define XF2_COP ((volatile uint32_t *)((uintptr_t)g_xf2_cop|0x10000000u))
+static uint32_t g_xf2_dma_diag[8] __attribute__((aligned(32)));
+#define XF2_DMA_DIAG ((volatile uint32_t *)((uintptr_t)g_xf2_dma_diag|0x10000000u))
+typedef struct {
+    uint32_t frames_decoded, bytes_read, last_read_off, file_chunk_idx, wake_count;
+    uint8_t flight, eof, wr_minus_rd, pad;
+} xf2_prod_diag_t;
+static volatile xf2_prod_diag_t g_xf2_prod_diag;
 /* A starvation fence belongs to this engine only. Stock 123c0c sets
  * engine+30 from the output queue before the 11aef8 stop query. Let
  * queued audio drain, then select stock state 2 instead of an empty NEXT. */
@@ -43,6 +50,7 @@ void xf2_cop_publish(void) {
         if(on_cop && XF_XHNG==XF_COP_PUBLISH) for (;;) {}
 #endif
         STOCK_CACHE_FLUSH();XF2_COP[1]++;
+        XF2_DMA_DIAG[2]=PP5020_USEC_TIMER;
         XF_PUBLISH_SINCE=0;
     }
 }
@@ -104,6 +112,7 @@ static void xf2_reset_controls(void) {
     g_xf2_gain=32768u;
     g_xf2_epoch=1u;
     memset((void *)XF2_COP,0,sizeof g_xf2_cop);
+    memset((void *)XF2_DMA_DIAG,0,sizeof g_xf2_dma_diag);
     memset((void *)&XF2_T,0,sizeof XF2_T);
 }
 static uint32_t __attribute__((noinline)) xf2_irq(void) {
@@ -377,6 +386,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_signal(uint8_t *q) {
     uint32_t *box=(uint32_t *)(q+0x1f7c);
     /* Single try from 140238. A full mailbox already has work pending. */
     if(((int(*)(void *,void *))0x111f48u)(box,msg)) {
+        g_xf2_prod_diag.wake_count++;
         uint32_t *event=(uint32_t *)*box;
         uint32_t *vt=(uint32_t *)*event;
         ((void(*)(void *))((uintptr_t)vt+*vt))(event);
@@ -665,7 +675,7 @@ start_source:
         if(!flight && (engine[0x2994u]==1u || engine[0x2994u]==2u))goto poll_commands;
         if(!flight && !eof && wr-rd<7u && (decoded>=end || xf_audio_room(&g_xf2)>0u)) {
             uint8_t *out=scratch_slot(wr&7u);
-            if(codec_decode_frame(codec,out,1000u))flight=1;
+            if(codec_decode_frame(codec,out,1000u)){flight=1;g_xf2_prod_diag.flight=1;}
         }
         if(flight && codec_is_frame_ready(codec)) {
             /* MP3/ALAC Decode return synchronously after their DSP leaf; unlike
@@ -676,9 +686,16 @@ start_source:
             offsets[wr&7u]=hi>lo?(uint16_t)(lo-from):0;
             lengths[wr&7u]=hi>lo?(uint16_t)(hi-lo):0;
             decode_spins=0;g_xf2_decode_at=PP5020_USEC_TIMER;
+            g_xf2_prod_diag.frames_decoded++;
+            g_xf2_prod_diag.bytes_read=(uint32_t)to;
+            g_xf2_prod_diag.last_read_off=(uint32_t)from;
+            g_xf2_prod_diag.file_chunk_idx=(*codec==0x2398cu)?*(volatile uint32_t *)((uint8_t *)codec+0x2cd4u):0xffffffffu;
+            g_xf2_prod_diag.flight=0;
             wr++;flight=0;
         }
         eof=codec_is_eof(codec)!=0;
+        g_xf2_prod_diag.eof=(uint8_t)eof;
+        g_xf2_prod_diag.wr_minus_rd=(uint8_t)(wr-rd);
         if(wr-rd>6u || (eof && !flight && wr!=rd)) {
             uint32_t slot=rd&7u,n=(lengths[slot]-partial)/frame_bytes;
             if(n>XF_AUDIO_BLOCK)n=XF_AUDIO_BLOCK;
@@ -799,6 +816,7 @@ static int xf2_fallback_drain(uint8_t *engine,uint32_t *codec,const gapless_entr
  * allocator, flush, or new audio data. Count each requested fallback refill. */
 static uint32_t __attribute__((target("thumb"),noinline)) xf2_refill(uint8_t *stream,uint32_t *out,uint32_t address) {
     uint32_t result=((uint32_t(*)(void *,void *))address)(stream,out);
+    if(address==0x11aff8u){XF2_DMA_DIAG[0]++;XF2_DMA_DIAG[1]=PP5020_USEC_TIMER;}
     if(xf2_fs_hooks_armed() && XF2_COP[3] && XF2_COP[6]==*(uint32_t *)(stream+0x30u) &&
        out[0]==*(uint32_t *)(stream+0x34u))XF2_COP[4]++;
     return result;
@@ -871,3 +889,96 @@ void __attribute__((target("thumb"),noinline)) xf2_session_end(void) {
     g_xf2_gained=(xf_audio_marks){0};XF2_COP[0]=XF2_COP[7]=XF2_COP[3]=0;g_xf2_session_live=0;g_xf2_policy=0;g_xf2_sc=0;
     g_xf2_stock_track=0;
 }
+
+#ifdef PATCH_XFADE2_FAILSAFE
+#define XF2_DIAG_MAGIC   0x58463244u /* "XF2D" */
+#define XF2_DIAG_VERSION 1u
+typedef struct {
+    uint32_t magic, version, size, now_us;
+    uint32_t xf_writer, xf_reader, xf_used, xf_a_published, xf_a_consumed, xf_a_end, xf_flags;
+    uint32_t pool_slot_bytes, engine_slot_bytes, pool_slots, slots_primed, pool_ready, q_credit;
+    uint32_t dma_started, dma_paused, dma_commits, dma_retire_count, dma_last_retire_us, dma_underruns;
+    uint32_t eng_2994, eng_2e08, cur_tid, audio_engine, cur_engine, host_overlay;
+    uint32_t frames_decoded, bytes_read, last_read_off, file_chunk_idx, error_codes, prod_flags, wake_count;
+    uint32_t watch_line[6];
+    uint32_t audio_since, worker_at, decode_at, open_at, ui_at, usb_at, tick_at, disarm_since;
+    uint32_t cop[4], cop7_starve, cop_last_publish_us;
+    uint32_t last_play_stage, stage_ring_total;
+    xf2_stage_entry_t stage_ring[16];
+} xf2_diag_t;
+static xf2_diag_t g_xf2_diag __attribute__((aligned(32)));
+/* Read-only diagnostic snapshot: takes no locks, writes only to g_xf2_diag. */
+const void * __attribute__((target("thumb"),noinline)) xf2_diag_snapshot(uint32_t *out_len) {
+    uint32_t *base = (uint32_t *)((uintptr_t)&g_xf2_diag | 0x10000000u);
+    uint32_t *p = base;
+    if (out_len) *out_len = sizeof(xf2_diag_t);
+    *p++ = XF2_DIAG_MAGIC;
+    *p++ = XF2_DIAG_VERSION;
+    *p++ = sizeof(xf2_diag_t);
+    *p++ = PP5020_USEC_TIMER;
+    *p++ = g_xf2.writer;
+    *p++ = g_xf2.reader;
+    *p++ = g_xf2.produced - g_xf2.reclaimed;
+    const xf_audio_source *a = &g_xf2.sources[g_xf2.reader & 1u];
+    *p++ = a->published;
+    *p++ = a->consumed;
+    *p++ = a->end;
+    *p++ = (g_xf2.started & 1u) | ((g_xf2.paused & 1u) << 1) |
+        ((g_xf2.cancelled & 1u) << 2) | ((g_xf2.starved & 3u) << 4) |
+        ((a->eof & 1u) << 8) | ((a->eligible & 1u) << 9) |
+        ((a->decided & 1u) << 10) | ((a->fading & 1u) << 11);
+    volatile uint8_t *e = g_audio_engine ? g_audio_engine : g_dev_ctl.cur_engine;
+    uint32_t psb = 0, esb = 0, pslots = 0, primed = 0, pready = 0, qcred = 0;
+    uint32_t dstart = 0, dpaused = 0, e2994 = 0xffffffffu, e2e08 = 0;
+    if (e) {
+        esb = *(volatile uint32_t *)(e + 0x90c8u);
+        primed = *(volatile uint32_t *)(e + 0x1954u);
+        dstart = *(volatile uint32_t *)(e + 0x1940u);
+        dpaused = *(volatile uint32_t *)(e + 0x28u);
+        e2994 = e[0x2994u];
+        e2e08 = *(volatile uint32_t *)(e + 0x2e08u);
+        uint8_t *q = *(uint8_t *volatile *)(e + 0x2e80u);
+        if (q) {
+            qcred = *(volatile uint32_t *)(q + 0xe0u);
+            uint8_t *pool = *(uint8_t *volatile *)(q + 0x60u);
+            if (pool) {
+                pslots = *(volatile uint32_t *)(pool + 0x1cu);
+                psb = *(volatile uint32_t *)(pool + 0x2cu);
+                uint8_t *slots = *(uint8_t *volatile *)(pool + 0x30u);
+                if (slots && pslots <= 128u) {
+                    for (uint32_t i = 0; i < pslots; i++)
+                        if (*(volatile uint8_t *)(slots + 16u * i + 8u) == 9u) pready++;
+                }
+            }
+        }
+    }
+    *p++ = psb; *p++ = esb; *p++ = pslots; *p++ = primed; *p++ = pready; *p++ = qcred;
+    *p++ = dstart; *p++ = dpaused; *p++ = XF2_T.dma_commits;
+    *p++ = XF2_DMA_DIAG[0]; *p++ = XF2_DMA_DIAG[1]; *p++ = XF2_COP[4];
+    *p++ = e2994; *p++ = e2e08; *p++ = g_dev_ctl.cur_tid;
+    *p++ = (uint32_t)g_audio_engine; *p++ = (uint32_t)g_dev_ctl.cur_engine; *p++ = g_host_overlay;
+    *p++ = g_xf2_prod_diag.frames_decoded;
+    *p++ = g_xf2_prod_diag.bytes_read;
+    *p++ = g_xf2_prod_diag.last_read_off;
+    *p++ = g_xf2_prod_diag.file_chunk_idx;
+    *p++ = (g_xf2_host_scsi_code & 0xffu) | ((XF2_T.fallback & 0xffu) << 8) |
+        ((g_xf2.emergencies & 0xffu) << 16) | ((XF2_T.coverage.fault & 0xffu) << 24);
+    *p++ = (g_xf2_producing != 0u) | ((g_xf2_busy != 0u) << 1) |
+        ((g_xf2_sleeping != 0u) << 2) | ((g_xf2_active != 0u) << 3) |
+        ((g_xf2_polling != 0u) << 4) | ((g_xf2_disarming != 0u) << 5) |
+        ((g_xf2_opening != 0u) << 6) | ((g_xf2_pool_wait != 0u) << 7) |
+        ((uint32_t)(g_xf2_host_state & 0xfu) << 8) | ((g_xf2_stock_track != 0u) << 12) |
+        ((g_xf2_stock_loop != 0) << 13) | ((g_xf2_prod_diag.flight != 0u) << 14) |
+        ((g_xf2_prod_diag.eof != 0u) << 15) | ((uint32_t)g_xf2_prod_diag.wr_minus_rd << 16) |
+        ((g_xf2_policy & 0xffu) << 24);
+    *p++ = g_xf2_prod_diag.wake_count;
+    memcpy(p, (const void *)&XF2_WATCH_LIVE, 24u); p += 6;
+    *p++ = g_audio_since; *p++ = g_xf2_worker_at; *p++ = g_xf2_decode_at; *p++ = g_xf2_open_at;
+    *p++ = g_xf2_ui_at; *p++ = g_xf2_usb_at; *p++ = g_xf2_tick; *p++ = g_xf2_disarm_since;
+    memcpy(p, (const void *)XF2_COP, 16u); p += 4;
+    *p++ = XF2_COP[7]; *p++ = XF2_DMA_DIAG[2];
+    *p++ = XF2_PLAY; *p++ = g_xf2_stage_total;
+    memcpy(p, (const void *)g_xf2_stage_ring, sizeof(g_xf2_stage_ring));
+    return base;
+}
+#endif
