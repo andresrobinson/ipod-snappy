@@ -228,10 +228,11 @@ static inline XF_AUDIO_THUMB int xf_audio_publish_format(xf_audio *s, int16_t *a
     if (!frames || frames>xf_audio_room(s)) return 0;
     const uint8_t *pcm=input;uint32_t width=bits/8u;
     xf_audio_source *a=&s->sources[(s->writer-1u)&1u];
-    uint32_t p=s->write_offset;
+    /* *s is uncached on the mini. Read per-chunk constants once. */
+    uint32_t p=s->write_offset;uint16_t gain=(uint16_t)a->gain;
     for(uint32_t i=0;i<frames;i++) {
-        arena[2u*p]=xf_sc_sample(xf_audio_pcm(pcm+channels*i*width,bits,&s->saturations),(uint16_t)a->gain);
-        arena[2u*p+1u]=xf_sc_sample(xf_audio_pcm(pcm+(channels*i+channels-1u)*width,bits,&s->saturations),(uint16_t)a->gain);
+        arena[2u*p]=xf_sc_sample(xf_audio_pcm(pcm+channels*i*width,bits,&s->saturations),gain);
+        arena[2u*p+1u]=xf_sc_sample(xf_audio_pcm(pcm+(channels*i+channels-1u)*width,bits,&s->saturations),gain);
         if(++p==XF_AUDIO_CAP)p=0;
     }
     s->write_offset=p;a->published+=frames;
@@ -256,7 +257,12 @@ static inline int xf_audio_eof(xf_audio *s) {
     /* A truncated decoder is never advertised as the declared complete tail. */
     a->eof=1;
     int complete=a->published==a->end;
-    if(!complete) {a->end=a->published;a->eligible=0;}
+    /* Stock gives up on some files a few silent frames early. Up to one
+     * second short may still fade, over what is left. */
+    if(!complete) {
+        if(a->end-a->published>a->rate || a->published-a->consumed<a->rate/4u)a->eligible=0;
+        a->end=a->published;
+    }
     return complete;
 }
 static inline XF_AUDIO_THUMB void xf_audio_advance(xf_audio *s) {
@@ -271,7 +277,7 @@ static inline XF_AUDIO_THUMB void xf_audio_advance(xf_audio *s) {
         }
     }
 }
-/* Late B never plays dry: hold within the fade window until B's first block is ready.
+/* Late B shortens the fade. At 250 ms left, hold A until B's first block is ready.
  * commit=0 is a pure read-only availability probe (never mutates *s and never
  * copies aligned(32) xf_audio onto the stack, avoiding GCC's 8-byte SP
  * assumption overflowing saved callee registers on 4-byte-aligned OSOS stacks). */
@@ -300,21 +306,24 @@ static XF_AUDIO_NOINLINE uint32_t xf_audio_probe(xf_audio *s, uint32_t wanted, i
     uint32_t n=a->published-a->consumed;
     uint32_t fading=a->fading;
     if(a->eligible && !a->decided) {
-        uint32_t start=a->end-a->fade_frames;
-        if(a->consumed<start) {
-            if(n>start-a->consumed)n=start-a->consumed;
+        const xf_audio_source *b=&s->sources[(reader+1u)&1u];
+        uint32_t left=a->end-a->consumed;
+        int late=!a->eof || s->writer-reader!=2u || b->published<XF_AUDIO_BLOCK;
+        /* Late B: keep playing A. The fade gets what is left, at least 250 ms. */
+        uint32_t fade=late?a->rate/4u:a->fade_frames;
+        if(left>fade) {
+            if(n>left-fade)n=left-fade;
         } else {
-            const xf_audio_source *b=&s->sources[(reader+1u)&1u];
-            if(!a->eof || s->writer-reader!=2u || b->published<XF_AUDIO_BLOCK) {
+            if(late) {
                 /* Pin A. Only replay a finite, published slice, even before B
                  * exists. No slot reservation after the budget runs out. */
-                uint32_t left=XF_HOLD_MAX-a->held;
+                uint32_t room=XF_HOLD_MAX-a->held;
                 if(n<=a->held)return 0;
                 n-=a->held;
-                if(n>left)n=left;
+                if(n>room)n=room;
             } else {
                 fading=b->rate==a->rate;
-                if(commit){a->decided=1;a->fading=fading;}
+                if(commit){a->fade_frames=left;a->decided=1;a->fading=fading;}
             }
         }
     }
@@ -338,30 +347,32 @@ static inline uint32_t xf_audio_render(xf_audio *s, const int16_t *arena,
     uint32_t n=xf_audio_ready(s,wanted);
     if(!n)return 0;
     xf_audio_source *a=xf_audio_current(s), *b=&s->sources[(s->reader+1u)&1u];
-    int hold=a->eligible && !a->decided && a->consumed>=a->end-a->fade_frames;
+    int hold=a->eligible && !a->decided && a->end-a->consumed<=a->rate/4u;
     uint32_t pa=xf_audio_index(a->base,a->consumed+(hold?a->held:0)),pb=0;
     uint32_t lo=a->mix_rem,hi=a->mix_t;
-    if(a->fading) {
+    /* *s is uncached on the mini. Read per-chunk constants once. */
+    uint32_t fading=a->fading,span=a->fade_frames-1u;
+    if(fading) {
         pb=xf_audio_index(b->base,b->consumed);
     }
     uint32_t both=0;
     for(uint32_t i=0;i<n;i++) {
         uint32_t ga=0,gb=0,t=0;
-        if(a->fading){
+        if(fading){
             /* Exact floor(i * 32768 / (fade_frames-1)), at most three
              * subtractions per sample for the 250 ms minimum. */
             t=hi;
             lo+=32768u;
-            while(lo>=a->fade_frames-1u){lo-=a->fade_frames-1u;hi++;}
+            while(lo>=span){lo-=span;hi++;}
             ga=xf_sine(32768u-t);gb=xf_sine(t);both|=ga && gb;
         }
         for(uint32_t ch=0;ch<2u;ch++) {
             int16_t v=arena[2u*pa+ch];
-            if(a->fading)v=xf_mix_coeff(v,arena[2u*pb+ch],ga,gb,&s->saturations);
+            if(fading)v=xf_mix_coeff(v,arena[2u*pb+ch],ga,gb,&s->saturations);
             out[2u*i+ch]=v;
         }
         if(++pa==XF_AUDIO_CAP)pa=0;
-        if(a->fading) {
+        if(fading) {
             if(++pb==XF_AUDIO_CAP)pb=0;
         }
     }
@@ -374,7 +385,7 @@ static inline uint32_t xf_audio_render(xf_audio *s, const int16_t *arena,
     s->starved=0;
     if(both)xf_audio_heard(s,b,XF_COV_FADED);
     a->consumed+=n;s->read_offset=pa;
-    if(a->fading){
+    if(fading){
         b->consumed+=n;s->mixed+=n;a->mix_rem=lo;a->mix_t=hi;
         if(b->consumed==b->published && a->consumed<a->end)s->starved=1;
     }

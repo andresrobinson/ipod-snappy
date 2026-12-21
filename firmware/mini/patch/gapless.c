@@ -573,6 +573,7 @@ static void force_bss_init(void) {
         *p++ = 0;
     }
 #ifdef PATCH_XFADE2
+    STOCK_CACHE_FLUSH(); /* before any store through the uncached alias */
     xf2_reset_controls();
 #endif
     g_magic = GAPLESS_MAGIC;
@@ -3986,7 +3987,11 @@ static void *g_music_menu_view;
 static uint8_t g_reloading_music_menu;
 static uint8_t g_menu_mask_loaded;
 
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) reload_music_menu_if_needed(void) {
+#else
 static void reload_music_menu_if_needed(void) {
+#endif
     if (g_music_menu_view != (void *)0 && !g_reloading_music_menu) {
         g_reloading_music_menu = 1u;
         ((void (*)(void *))0x0007ee80)(g_music_menu_view);

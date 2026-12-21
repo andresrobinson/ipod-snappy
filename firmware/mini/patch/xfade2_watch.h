@@ -43,8 +43,14 @@ static volatile uint32_t g_xf2_ui_at, g_xf2_worker_at, g_xf2_decode_at;
 /* Last supervisor tick that saw an idle pause. CPU only. */
 static uint32_t g_xf2_paused_at;
 static volatile uint32_t g_xf2_usb_at, g_xf2_usb_progress_at, g_xf2_usb_send_at;
+/* Stock enables the COP cache with base 0, size 64 MB (1524d8 -> 1115d4), and
+ * the mask it builds ignores address bits 28-31. 0x10000000 is therefore
+ * cached exactly like 0x00000000. The 0x14000000 alias, which stock uses for
+ * its own shared objects, is not. A COP that polled busy through 0x10000000
+ * could reread its own stale line until the quiesce limit. */
+#define XF2_UC 0x14000000u
 /* Disjoint 32-byte cache lines for busy/sleeping/polling/pool_wait so PP5020's
- * non-coherent dual-core caches (where 0x10000000 SDRAM is still cached) never
+ * non-coherent dual-core caches never
  * let worker dirty-line writebacks (busy/sleeping) clobber producer-cleared
  * polling/pool_wait across a seek/cancel. */
 typedef struct {
@@ -57,7 +63,7 @@ typedef struct {
     uint32_t pad[7];
 } __attribute__((aligned(32))) xf2_sync_t;
 static xf2_sync_t g_xf2_sync_raw __attribute__((used,aligned(32)));
-__asm__(".equ g_xf2_sync_uc, g_xf2_sync_raw + 0x10000000");
+__asm__(".equ g_xf2_sync_uc, g_xf2_sync_raw + 0x14000000");
 extern volatile xf2_sync_t g_xf2_sync_uc;
 #define g_xf2_busy      (g_xf2_sync_uc.busy)
 #define g_xf2_sleeping  (g_xf2_sync_uc.sleeping)
@@ -69,11 +75,11 @@ extern volatile xf2_sync_t g_xf2_sync_uc;
  * loader supplies zero even before force_bss_init. Keep outstanding
  * transactions covered until the final DSAR acknowledgement. */
 volatile uint32_t xf2_watch_line[8] __attribute__((section(".data.watch_line"),aligned(32))) = {0};
-#define XF2_WATCH_LIVE (*(volatile uint32_t *)((uintptr_t)xf2_watch_line|0x10000000u))
+#define XF2_WATCH_LIVE (*(volatile uint32_t *)((uintptr_t)xf2_watch_line|XF2_UC))
 /* Disjoint 32-byte cache line for COP-written timestamps so COP writebacks
  * can never overwrite CPU-owned XF2_WATCH_LIVE on PP5020 non-coherent caches. */
 volatile uint32_t xf2_cop_watch[8] __attribute__((aligned(32)));
-#define XF2_COP_WATCH ((volatile uint32_t *)((uintptr_t)xf2_cop_watch|0x10000000u))
+#define XF2_COP_WATCH ((volatile uint32_t *)((uintptr_t)xf2_cop_watch+XF2_UC))
 /* Valid only during the synchronous stock decode call. */
 static volatile uint8_t *volatile g_xf2_stock_loop;
 extern uint32_t g_xf2_active;
@@ -98,6 +104,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_write_detail(const uin
 #define XF_PUBLISH_SINCE XF2_COP_WATCH[1]
 #define XF_BOOT_FAULT (&XF2_WATCH_LIVE)[5]
 #define XF_XHNG (&XF2_WATCH_LIVE)[3]
+#define XF_COP_TRIP XF2_COP_WATCH[3] /* never cleared: it always ends in a restart */
 static volatile uint32_t g_xf2_usb_busy, g_xf2_tick, g_xhng_at;
 /* Two bits per task: bit 2n ran on CPU, bit 2n+1 ran on COP. Tasks:
  * 0 decode loop, 1 output worker, 2 UI, 3 USB, 4 supervisor. */
@@ -149,21 +156,29 @@ static int __attribute__((target("thumb"),noinline)) xf2_watch_start(void) {
 
 static void __attribute__((target("thumb"),noinline)) xf2_write_generic_detail(unsigned cause, unsigned path);
 
-__attribute__((noreturn,noinline)) void xf2_trip(unsigned cause_and_path) {
+/* Record the cause. Returns on the CPU only. */
+void __attribute__((used,target("thumb"),noinline)) xf2_trip_body(unsigned cause_and_path) {
     xf2_host_irq_save();
     unsigned cause = cause_and_path & 0xffu;
-    unsigned path = (cause_and_path >> 8) & 0xffu;
     volatile uint32_t *slot = xf2_fault_slot();
     if (*slot != (XF2_FAULT_TAG | XF_ABORT)) {
         *slot = XF2_FAULT_TAG | cause;
         if (slot[1] != (XF2_DETAIL_TAG | cause))
-            xf2_write_generic_detail(cause, path);
+            xf2_write_generic_detail(cause, cause_and_path >> 8);
+    }
+    /* The stock reset sequence does not restart the player from the COP. Hand
+     * the cause to the CPU supervisor, which runs from TIMER1. */
+    if (*(volatile uint8_t *)0x60000000u == 0xaau) {
+        XF_COP_TRIP = cause;
+        for (;;) {}
     }
     g_xf2_host_state = XF2_HOST_IDLE;
-    /* Same chip detection and bounded IRAM reset sequence as F7 42 REBT.
-     * Never restart the resident OSOS while the reset is pending. */
-    STOCK_REBOOT();
-    for (;;) {}
+}
+/* Same chip detection and bounded IRAM reset sequence as F7 42 REBT.
+ * Never restart the resident OSOS while the reset is pending. */
+__attribute__((naked,noreturn,noinline)) void xf2_trip(unsigned cause_and_path __attribute__((unused))) {
+    __asm__ volatile("ldr r3,=xf2_trip_body\nmov lr,pc\nbx r3\n"
+                     "ldr r3,=%c0\nmov lr,pc\nmov pc,r3\n1: b 1b\n.ltorg\n" :: "i"(STOCK_REBOOT));
 }
 
 /* Record CPU/COP undefined-instruction, prefetch-abort or data-abort while
@@ -177,7 +192,7 @@ static void __attribute__((used,target("arm"),noinline)) xf2_record_abort(void) 
 }
 __attribute__((naked)) void hook_xf2_abort(void) {
     __asm__ volatile(
-        "ldr r2,=xf2_watch_line+0x10000000\n"
+        "ldr r2,=xf2_watch_line+0x14000000\n"
         "ldr r2,[r2]\n"
         "cmp r2,#0\n"
         "ldreq pc,=0x3b1f8\n"
@@ -194,7 +209,7 @@ __attribute__((naked)) void hook_xf2_abort(void) {
 uint32_t xf2_timer_stack[128] __attribute__((aligned(8)));
 __attribute__((naked)) void hook_xf2_irq(void) {
     __asm__ volatile(
-        "push {r0,r1}\nldr r0,=xf2_watch_line+0x10000000\n"
+        "push {r0,r1}\nldr r0,=xf2_watch_line+0x14000000\n"
         "ldr r1,=0x60004000\nldr r1,[r1]\ntst r1,#1\n"
         "ldrne r1,=0x60005010\nldrne r1,[r1]\norrne r1,r1,#1\nstrne r1,[r0,#8]\n"
         "ldr r0,[r0]\ncmp r0,#0\nbeq 1f\nmov r0,sp\nldr sp,=xf2_timer_stack+512\n"
@@ -209,6 +224,7 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
     if(now-g_xf2_tick<50000u)return;
     g_xf2_tick=now;
     xf2_core_mark(4u);
+    if(XF_COP_TRIP)xf2_trip(XF_COP_TRIP);
     /* Read the clock after each COP stamp to avoid racing a new frame. */
     uint32_t publish=XF_PUBLISH_SINCE;
     if(publish && XF2_AGED(PP5020_USEC_TIMER,publish & ~1u,1000000u))xf2_trip(XF_COP_PUBLISH);
@@ -251,7 +267,7 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
 __attribute__((naked)) void hook_xf2_cache(void) {
     __asm__ volatile(
         "ldr r1,=0x6000c000\nldr r0,[r1]\ntst r0,#0x8000\nmoveq pc,lr\n"
-        "ldr r0,=xf2_watch_line+0x10000000\nldr r0,[r0]\ncmp r0,#0\nldreq pc,=0x642cc\n"
+        "ldr r0,=xf2_watch_line+0x14000000\nldr r0,[r0]\ncmp r0,#0\nldreq pc,=0x642cc\n"
         "push {r2,lr}\nmov r2,#64\n"
         "1: ldr r0,[r1]\ntst r0,#0x8000\npopeq {r2,pc}\n"
         "subs r2,r2,#1\nbne 1b\nmov r0,%0\nb xf2_trip\n.ltorg\n" :: "I"(XF_CACHE));
@@ -260,7 +276,7 @@ __attribute__((naked)) void hook_xf2_cache(void) {
 /* CPU idle can also sleep at 77e04. Let stock IRQs interrupt the sleep. */
 __attribute__((naked)) void hook_xf2_cpu_yield(void) {
     __asm__ volatile(
-        "ldr r1,=xf2_watch_line+0x10000000\nldr r1,[r1]\ncmp r1,#0\n"
+        "ldr r1,=xf2_watch_line+0x14000000\nldr r1,[r1]\ncmp r1,#0\n"
         "msrne cpsr_c,#0x53\nadr lr,1f\nldr pc,=0x77dfc\n1: msr cpsr_c,#0xd3\nldr pc,=0x10b160\n.ltorg\n");
 }
 
@@ -269,18 +285,18 @@ __attribute__((naked)) void hook_xf2_cpu_yield(void) {
  * COP writes only xf2_cop_watch[0], keeping xf2_watch_line clean on COP. */
 __attribute__((naked)) void hook_xf2_cop_yield(void) {
     __asm__ volatile(
-        "ldr r1,=xf2_watch_line+0x10000000\nldr r2,[r1]\ncmp r2,#0\nbeq 1f\n"
-        "ldr r1,=xf2_cop_watch+0x10000000\norr r2,r8,#1\nstr r2,[r1]\nmsr cpsr_c,#0x53\n"
+        "ldr r1,=xf2_watch_line+0x14000000\nldr r2,[r1]\ncmp r2,#0\nbeq 1f\n"
+        "ldr r1,=xf2_cop_watch+0x14000000\norr r2,r8,#1\nstr r2,[r1]\nmsr cpsr_c,#0x53\n"
         "1: str fp,[r0,#4]\n"
 #ifdef PATCH_XFADE2_FAILSAFE
-        "ldr r1,=xf2_watch_line+0x10000000\nldr r2,[r1,#12]\ncmp r2,#18\nbeq 1b\n"
+        "ldr r1,=xf2_watch_line+0x14000000\nldr r2,[r1,#12]\ncmp r2,#18\nbeq 1b\n"
 #endif
         "ldr pc,=0x10b19c\n.ltorg\n");
 }
 __attribute__((naked)) void hook_xf2_cop_resume(void) {
     __asm__ volatile(
         "ldrne pc,=0x10b164\nmsr cpsr_c,#0xd3\n"
-        "ldr r1,=xf2_cop_watch+0x10000000\nstr r0,[r1]\nldr pc,=0x10b1b0\n.ltorg\n");
+        "ldr r1,=xf2_cop_watch+0x14000000\nstr r0,[r1]\nldr pc,=0x10b1b0\n.ltorg\n");
 }
 
 static uint32_t __attribute__((target("thumb"),noinline)) xf2_endpoint(volatile uint32_t *reg,unsigned cause) {

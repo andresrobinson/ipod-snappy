@@ -24,9 +24,9 @@ void *memcpy(void *dst,const void *src,unsigned count) {
 #endif
 /* Isolated uncached CPU->COP control and COP->CPU acknowledgment line. */
 static uint32_t g_xf2_cop[8] __attribute__((aligned(32)));
-#define XF2_COP ((volatile uint32_t *)((uintptr_t)g_xf2_cop|0x10000000u))
+#define XF2_COP ((volatile uint32_t *)((uintptr_t)g_xf2_cop|XF2_UC))
 static uint32_t g_xf2_dma_diag[8] __attribute__((aligned(32)));
-#define XF2_DMA_DIAG ((volatile uint32_t *)((uintptr_t)g_xf2_dma_diag|0x10000000u))
+#define XF2_DMA_DIAG ((volatile uint32_t *)((uintptr_t)g_xf2_dma_diag+XF2_UC))
 enum xf2_wait_reason {
     XF2_WAIT_NONE = 0, XF2_WAIT_COP_FLIGHT = 1, XF2_WAIT_ARENA_FULL = 2,
     XF2_WAIT_PAUSED = 3, XF2_WAIT_SOURCE = 4, XF2_WAIT_TAIL = 5, XF2_WAIT_OTHER = 6,
@@ -56,7 +56,7 @@ typedef struct {
     uint32_t decode_exit_tag, spin_loop_id;
 } xf2_prod_diag_t;
 static xf2_prod_diag_t g_xf2_prod_diag __attribute__((used,aligned(32)));
-__asm__(".equ g_xf2_prod_diag_uc, g_xf2_prod_diag + 0x10000000");
+__asm__(".equ g_xf2_prod_diag_uc, g_xf2_prod_diag + 0x14000000");
 extern volatile xf2_prod_diag_t g_xf2_prod_diag_uc;
 #define XF2_PD (g_xf2_prod_diag_uc)
 static void __attribute__((target("thumb"),noinline)) xf2_decode_tag(uint32_t tag) {
@@ -134,11 +134,11 @@ typedef struct {
     xf2_event events[64];
 } xf2_telemetry;
 static volatile xf2_telemetry g_xf2_telem __attribute__((aligned(32)));
-#define XF2_T (*(volatile xf2_telemetry *)((uintptr_t)&g_xf2_telem|0x10000000u))
+#define XF2_T (*(volatile xf2_telemetry *)((uintptr_t)&g_xf2_telem+0x10000000u))
 static xf_audio g_xf2 __attribute__((used,aligned(32)));
 /* Uncached SDRAM alias for g_xf2 so CPU and COP never hold stale cached
  * copies of published/consumed/writer/reader across seeks or steady play. */
-__asm__(".equ g_xf2_uc, g_xf2 + 0x10000000");
+__asm__(".equ g_xf2_uc, g_xf2 + 0x14000000");
 extern xf_audio g_xf2_uc;
 #define XF2_A (g_xf2_uc)
 static uint32_t __attribute__((target("thumb"),noinline)) xf2_stage_now(void) {
@@ -1283,7 +1283,7 @@ static int __attribute__((target("thumb"))) xf2_usb_range(uint32_t addr,uint32_t
     (void)addr;(void)len;
     return 1; /* Lab image only: the host copies RAM out of a hung player. */
 #else
-    uint32_t base=(uint32_t)&g_xf2_telem|0x10000000u;
+    uint32_t base=(uint32_t)&g_xf2_telem+0x10000000u;
     return addr>=base && len<=sizeof(g_xf2_telem) && addr-base<=sizeof(g_xf2_telem)-len;
 #endif
 }

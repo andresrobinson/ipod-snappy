@@ -25,8 +25,9 @@ for line in symbols.splitlines():
         sym_size[parts[3]] = int(parts[1], 16)
     elif len(parts) == 3:
         sym[parts[2]] = int(parts[0], 16)
-watch = sym['xf2_watch_line'] | 0x10000000
-cop_watch = sym.get('xf2_cop_watch', sym['xf2_watch_line']) | 0x10000000
+UC = 0x14000000  # the SDRAM alias outside the caches
+watch = sym['xf2_watch_line'] | UC
+cop_watch = sym.get('xf2_cop_watch', sym['xf2_watch_line']) | UC
 pub_since = cop_watch + 4 if 'xf2_cop_watch' in sym else watch + 16
 if 'g_xf2_ctl' in sym:
     sym.setdefault('g_xf2_policy', sym['g_xf2_ctl'])
@@ -78,6 +79,7 @@ def reload_os(expected):
     cpu.mem_write(0, image)
     cpu.mem_write(0x4000000, image)
     cpu.mem_write(0x10000000, image)
+    cpu.mem_write(UC, image)
     cpu.mem_write(0x1038efe0, bytes(32))
     cpu.ctl_flush_tb()
     # Execute OSOS scatter-load and stock event reset, including the
@@ -99,7 +101,7 @@ def wedge():
     put(timer, start)
     put(watch, 1)
     put(0x60000000, 0xaa)
-    cop = sym['g_xf2_cop'] | 0x10000000
+    cop = sym['g_xf2_cop'] | UC
     put(cop, 1)
     cop_pub_pc = sym['xf2_cop_publish'] | (1 if (read(sym['xf2_cop_publish']) >> 28) != 0xe else 0)
     call(cop_pub_pc, stop)
@@ -141,7 +143,7 @@ def playback(legacy, controls=False):
     assert cpu.reg_read(UC_ARM_REG_R0) == 0x1234
     # Use data outside the stock code range.
     engine, queue, pool, slots, codec = range(0x510000, 0x560000, 0x10000)
-    cop = sym['g_xf2_cop'] | 0x10000000
+    cop = sym['g_xf2_cop'] | UC
     dev = sym['g_dev_ctl']
     start = 0xfff00000
     put(timer, start - 50000)
@@ -527,7 +529,7 @@ def freeze_watch_and_disarm():
     """Model the 3b74090b stage-7 freeze: stage-independent 0x17 watch and immediate DSAR."""
     put(0x70000000, 0x32 << 16)
     engine, codec = 0x510000, 0x520000
-    cop = sym['g_xf2_cop'] | 0x10000000
+    cop = sym['g_xf2_cop'] | UC
     dev = sym['g_dev_ctl']
     start = 0xfffe0000
 
@@ -1058,7 +1060,7 @@ def song_prime_and_recovery():
                 if pool_used > 0:
                     pool_used -= 1
                     slots_retired += 1
-                    put(sym['g_xf2_dma_diag'] | 0x10000000, slots_retired)
+                    put(sym['g_xf2_dma_diag'] | UC, slots_retired)
                 dma_next_retire_us += 23220
             if not worker_sleeping:
                 cpu.context_restore(work_ctx)
@@ -1371,7 +1373,7 @@ def dsar_handback_real_song():
                 if dma_started and now_us >= dma_next_retire_us:
                     if pool_used > 0:
                         pool_used -= 1
-                        put(sym['g_xf2_dma_diag'] | 0x10000000, read(sym['g_xf2_dma_diag'] | 0x10000000) + 1)
+                        put(sym['g_xf2_dma_diag'] | UC, read(sym['g_xf2_dma_diag'] | UC) + 1)
                     dma_next_retire_us += 23220
                 if not worker_sleeping:
                     cpu.context_restore(work_ctx)
@@ -1434,7 +1436,7 @@ def dsar_handback_real_song():
         assert pos_after_dsar - pos_at_dsar > 44100, (
             f'stock position frozen after DSAR: {pos_at_dsar} -> {pos_after_dsar}')
         assert not cpu.mem_read(sym['g_xf2_producing'], 1)[0]
-        cop = sym['g_xf2_cop'] | 0x10000000
+        cop = sym['g_xf2_cop'] | UC
         assert read(cop) == 0 and read(cop + 12) == 0
     finally:
         for hh in hooks:
@@ -1560,12 +1562,12 @@ def diag_snapshot_readonly():
     put(sym['g_xf2_decode_at'], start + 300)
     put(sym['g_xf2_open_at'], start + 400)
 
-    cop = sym['g_xf2_cop'] | 0x10000000
+    cop = sym['g_xf2_cop'] | UC
     put(cop, 1)
     put(cop + 4, 17)
     put(cop + 12, 1)
     put(cop + 16, 2)
-    dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
+    dma_diag = sym['g_xf2_dma_diag'] | UC
     put(dma_diag, 9)
     put(dma_diag + 4, start + 500)
     put(dma_diag + 8, start + 600)
@@ -1875,7 +1877,7 @@ def accounting_real_song_start_seek_and_guard():
                 if pool_used > 0:
                     pool_used -= 1
                     slots_retired += 1
-                    put(sym['g_xf2_dma_diag'] | 0x10000000, slots_retired)
+                    put(sym['g_xf2_dma_diag'] | UC, slots_retired)
                 dma_next_retire_us += 23220
             # Trigger seek at t = 2.0 s (well after the 91 ms point)
             if not seek_requested and now_us - sim_start >= 2_000_000:
@@ -2440,8 +2442,8 @@ def native_seek_and_headroom_check():
         crumb set during cancel and cleared on seek completion (plus unhooked-reset crumb),
     (3) decoder headroom >= 2x real-time (0 per-block CPU flushes, arena fills ahead > 34 k)."""
     assert 'g_xf2_uc' in sym, 'missing g_xf2_uc uncached alias'
-    assert sym['g_xf2_uc'] == (sym['g_xf2'] | 0x10000000), (
-        f'g_xf2_uc mismatch: {hex(sym["g_xf2_uc"])} vs {hex(sym["g_xf2"] | 0x10000000)}')
+    assert sym['g_xf2_uc'] == (sym['g_xf2'] | UC), (
+        f'g_xf2_uc mismatch: {hex(sym["g_xf2_uc"])} vs {hex(sym["g_xf2"] | UC)}')
     assert (sym['g_xf2'] & 31) == 0, f'g_xf2 not 32-byte aligned: {hex(sym["g_xf2"])}'
 
     # (1) Verify 0x1A (XF_ACCOUNT) and 0x1B (XF_SEEK) survive reboot into XF2S, and CLRF clears them.
@@ -2670,7 +2672,7 @@ def native_seek_and_headroom_check():
             if st['dma_started'] and now_us >= st['dma_next_retire_us']:
                 if st['pool_used'] > 0:
                     st['pool_used'] -= 1
-                    put(sym['g_xf2_dma_diag'] | 0x10000000, read(sym['g_xf2_dma_diag'] | 0x10000000) + 1)
+                    put(sym['g_xf2_dma_diag'] | UC, read(sym['g_xf2_dma_diag'] | UC) + 1)
                 st['dma_next_retire_us'] += 23220
             # Trigger seek to 15.0 s at ~2.2 s (matches run5l pos 2158 ms)
             if not st['seek_requested'] and now_us - sim_start >= 2_200_000:
@@ -2955,7 +2957,7 @@ def repo039_device_seek_and_scheduler_check():
                 if st['pool_used'] > 0:
                     st['pool_used'] -= 1
                     st['dma_retires'] += 1
-                    put(sym['g_xf2_dma_diag'] | 0x10000000, st['dma_retires'])
+                    put(sym['g_xf2_dma_diag'] | UC, st['dma_retires'])
                 st['dma_next_retire_us'] += 23220
                 if st['prod_halted']:
                     put(0x60007000, read(0x60007000) & ~0x80000000)
@@ -3202,9 +3204,9 @@ def repo041_sp4_and_waker_proof_check():
     put(sym['g_xf2_busy'], 0)
     put(sym['g_xf2_sleeping'], 0)
     put(sym['g_xf2_pool_wait'], 0)
-    put(sym['g_xf2_dma_diag'] | 0x10000000, 0)
-    put((sym['g_xf2_dma_diag'] | 0x10000000) + 12, 0)
-    put((sym['g_xf2_dma_diag'] | 0x10000000) + 16, 0)
+    put(sym['g_xf2_dma_diag'] | UC, 0)
+    put((sym['g_xf2_dma_diag'] | UC) + 12, 0)
+    put((sym['g_xf2_dma_diag'] | UC) + 16, 0)
     cpu.mem_write(box, bytes(0x48))
     for i in range(16):
         put(ring_buf + i * 16, sym['xf2_notice'])
@@ -3337,7 +3339,7 @@ def repo041_sp4_and_waker_proof_check():
                 if st['pool_used'] > 0:
                     st['pool_used'] -= 1
                     st['dma_retires'] += 1
-                    put(sym['g_xf2_dma_diag'] | 0x10000000, st['dma_retires'])
+                    put(sym['g_xf2_dma_diag'] | UC, st['dma_retires'])
                     put(engine + 0x2e08, read(engine + 0x2e08) + 1024)
                 st['dma_next_retire_us'] += 23220
                 if st['prod_halted']:
@@ -3735,7 +3737,7 @@ def repo043_seek_gen_fuzz_and_headroom_check():
                     st['pool_used'] -= 1
                     st['dma_retires'] += 1
                     sync_pool_slots(st['pool_used'])
-                    put(sym['g_xf2_dma_diag'] | 0x10000000, st['dma_retires'])
+                    put(sym['g_xf2_dma_diag'] | UC, st['dma_retires'])
                     put(engine + 0x2e08, read(engine + 0x2e08) + 1024)
                 st['dma_next_retire_us'] += 23220
                 if st['prod_halted']:
@@ -3823,7 +3825,7 @@ def repo045_post_seek_restart_and_audio_watch():
     gxf2 = sym.get('g_xf2_uc', sym['g_xf2'])
     sync_base = sym['g_xf2_sync_uc']
     sync_size = sym_size.get('g_xf2_sync_raw', 32)
-    dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
+    dma_diag = sym['g_xf2_dma_diag'] | UC
     OFF_A_PUB, OFF_A_CON = 8, 64
 
     def setup_playback_env():
@@ -4460,6 +4462,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
         put(timer, now_us)
         put(sym['g_xf2_ui_at'], now_us)
         put(sym['g_xf2_worker_at'], now_us)
+        put(0x60000000, 0x55555555)  # the supervisor runs on the CPU
         call(sym['xf2_supervise'] | 1, 0xf74)
     finally:
         cpu.hook_del(h_rebt)
@@ -4495,7 +4498,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
     cpu.mem_write(eng17, bytes(0x3000))
     put(eng17 + 0x1940, 1)
     put(eng17 + 0x2e08, 777777)
-    dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
+    dma_diag = sym['g_xf2_dma_diag'] | UC
     put(dma_diag, 690)
     put(dma_diag + 4, now_us - 50000)
     put((sym['g_xf2_telem'] | 0x10000000) + 56, 754)
@@ -4685,7 +4688,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
     #   1) t=0.5 s: seek to 168,155 ms (~24.2 s left, matching run5q)
     #   2) t=1.6 s: seek to 173,000 ms (~19.4 s left, matching run5q action 6)
     #   3) t=2.7 s: seek to 188,800 ms (~3.56 s left -> enters 2 s crossfade window!)
-    #   4) t=4.6 s: seek WHILE IN CROSSFADE WINDOW (eligible=1, held>0) to 189,500 ms!
+    #   4) t=4.6 s: seek WHILE IN CROSSFADE WINDOW (eligible=1, past the fade start) to 189,500 ms!
     seek_plan = [(500_000, 168_155), (1_600_000, 173_000),
                  (2_700_000, 189_400), (4_300_000, 190_000)]
     st = {
@@ -4693,9 +4696,9 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
         'dma_started': False, 'dma_next_retire_us': 0, 'decode_ready_us': None,
         'yield_reason': None, 'seek_idx': 0, 'pending_seek_ms': None,
         'prime_starts': [], 'prime_delays_us': [], 'underruns': 0,
-        'saw_crossfade_hold': False, 'post_seek_restarts': 0,
+        'saw_fade_window': False, 'post_seek_restarts': 0,
     }
-    dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
+    dma_diag = sym['g_xf2_dma_diag'] | UC
 
     def sync_pool_slots():
         for i in range(32):
@@ -4819,10 +4822,11 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
             prod_ctx = cpu.context_save()
             assert st['yield_reason'] != 'rebt', f'producer REBT cause={read(0x4001ff34)&0xff}'
 
-            # Check if we entered the crossfade hold window (eligible=1, held>0)
+            # Inside the fade window with B still unopened: A keeps playing.
             a_off = gxf2 + (read(gxf2 + 0xe0) & 1) * 0x60
-            if read(a_off + 0x20) == 1 and read(a_off + 0x4c) > 0:
-                st['saw_crossfade_hold'] = True
+            if (read(a_off + 0x20) == 1 and not read(a_off + 0x44) and
+                    read(a_off + 0x40) > read(a_off + 0x0c) - read(a_off + 0x24)):
+                st['saw_fade_window'] = True
             if now_us - sim_start in (3_800_000, 3_900_000):
                 st['snap_hold'] = (read(a_off + 0x20), read(a_off + 0x0c), read(a_off + 0x40), read(a_off + 0x4c), read(a_off + 0x24))
 
@@ -4861,7 +4865,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
             cpu.hook_del(hh)
 
     assert st['post_seek_restarts'] == 4, f'expected 4 post-seek restarts, got {st["post_seek_restarts"]}'
-    assert st['saw_crossfade_hold'], f'did not enter crossfade window (eligible=1, held>0) near end of 192 s track; snap={st.get("snap_hold")}'
+    assert st['saw_fade_window'], f'did not enter crossfade window (eligible=1, past the fade start) near end of 192 s track; snap={st.get("snap_hold")}'
     assert st['underruns'] == 0, f'expected 0 underruns during near-end scrub burst, got {st["underruns"]}'
     assert all(p >= 4 for p in st['prime_starts']), f'expected >=4 blocks primed before DMA start: {st["prime_starts"]}'
     assert all(d <= 150_000 for d in st['prime_delays_us']), f'post-seek restart delayed >150 ms: {st["prime_delays_us"]}'
@@ -5097,7 +5101,7 @@ def repo049_per_insn_seek_invariant_and_debounce():
         'yield_reason': None, 'seek_idx': 0, 'pending_seek_ms': None,
         'post_seek_restarts': 0, 'underruns': 0, 'preempt_after_done': False,
     }
-    dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
+    dma_diag = sym['g_xf2_dma_diag'] | UC
 
     def sync_pool_slots():
         for i in range(32):
@@ -5327,7 +5331,15 @@ def repo049_per_insn_seek_invariant_and_debounce():
         put(sym['g_xf2_worker_at'], now_us)
         call(sym['xf2_supervise'] | 1, stop)
         assert not rebt_hit[0], 'supervise_irq in stage 3 must not trip'
-        call(sym['xf2_check_account'] | 1, 0xf74, 4)
+        # Site 4 runs on the COP. It records the detail and parks; the CPU restarts.
+        put(0x60000000, 0xaaaaaaaa)
+        call(sym['xf2_check_account'] | 1, 0, 4, limit=20000)
+        assert not rebt_hit[0] and read(cop_watch + 12) == 0x1a
+        put(0x60000000, 0x55555555)
+        now_us += 60000
+        put(timer, now_us)
+        call(sym['xf2_supervise'] | 1, 0xf74)
+        put(cop_watch + 12, 0)
     finally:
         cpu.hook_del(h_rebt)
 
@@ -5475,8 +5487,8 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
         'decode_called_with_pending_seek': 0, 'rebt': 0, 'done': False,
         'wait_restart': False, 'closes': 0,
     }
-    dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
-    cop = sym['g_xf2_cop'] | 0x10000000
+    dma_diag = sym['g_xf2_dma_diag'] | UC
+    cop = sym['g_xf2_cop'] | UC
     telem = sym['g_xf2_telem'] | 0x10000000
 
     def sync_pool():
@@ -5944,8 +5956,8 @@ def repo053_track_end_crossfade_and_detail_crumbs():
         put(0x4001ff34, 0)
 
         gxf2 = sym.get('g_xf2_uc', sym['g_xf2'])
-        dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
-        cop = sym['g_xf2_cop'] | 0x10000000
+        dma_diag = sym['g_xf2_dma_diag'] | UC
+        cop = sym['g_xf2_cop'] | UC
         telem = sym['g_xf2_telem'] | 0x10000000
         play_stage_addr = sym['__play_stage'] | 0x10000000
 
@@ -6306,13 +6318,13 @@ def repo055_start_replay_and_decode_exit_tag():
     """
     reload_os(0)
     timer = 0x60005010
-    watch = sym['xf2_watch_line'] | 0x10000000
-    gxf2 = sym['g_xf2'] | 0x10000000
-    cop = sym['g_xf2_cop'] | 0x10000000
-    diag_dma = sym['g_xf2_dma_diag'] | 0x10000000
+    watch = sym['xf2_watch_line'] | UC
+    gxf2 = sym['g_xf2'] | UC
+    cop = sym['g_xf2_cop'] | UC
+    diag_dma = sym['g_xf2_dma_diag'] | UC
     telem = sym['g_xf2_telem'] | 0x10000000
-    sync = sym['g_xf2_sync_raw'] | 0x10000000
-    pd = sym['g_xf2_prod_diag'] | 0x10000000
+    sync = sym['g_xf2_sync_raw'] | UC
+    pd = sym['g_xf2_prod_diag'] | UC
     stop = 0x1c0000
 
     # Real song 0x233a72d0 geometry (44.1 kHz stereo AAC, 192.36 s)
@@ -6423,8 +6435,8 @@ def repo055_start_replay_and_decode_exit_tag():
     put(sym['g_xf2_worker_at'], t0)
     put(sym['g_xf2_decode_at'], t0)
     put(sym['g_xf2_usb_at'], t0)
-    put(sym['xf2_cop_watch'] | 0x10000000, 0)
-    put((sym['xf2_cop_watch'] | 0x10000000) + 4, 0)
+    put(sym['xf2_cop_watch'] | UC, 0)
+    put((sym['xf2_cop_watch'] | UC) + 4, 0)
     put(0x4001ff34, 0)
 
     st = {
@@ -6700,7 +6712,7 @@ def repo057_usb_priority_and_wait_loop_check():
     put(0x60005000, 0x80000000)
     put(0x6000d03c, 8)
     put(0x4001ff34, 0)
-    put(sym['xf2_watch_line'] + 0x10000000 + 8, t0 | 1)
+    put(sym['xf2_watch_line'] + UC + 8, t0 | 1)
     cpu.mem_write(sym['g_xf2_ui_menu_up'], b'\x01')
     cpu.mem_write(sym['g_xf2_host_state'], b'\x01')
     put(sym['g_boot_inited'], 0xcafebabe)
@@ -6844,7 +6856,7 @@ def repo057_usb_priority_and_wait_loop_check():
                 if st['pool_ready'] > 0:
                     st['pool_ready'] -= 1
                     # Advance XF2_DMA_DIAG[0] (retire count) & [1] (last retire us)
-                    dd = sym['g_xf2_dma_diag'] | 0x10000000
+                    dd = sym['g_xf2_dma_diag'] | UC
                     put(dd, read(dd) + 1)
                     put(dd + 4, st['now'])
                 else:
@@ -7006,7 +7018,7 @@ def repo057_usb_priority_and_wait_loop_check():
             ticks = max(1, uc.reg_read(UC_ARM_REG_R1))
             st['seen_os_sleep'] += 1
             if 'g_xf2_prod_diag' in sym:
-                pd_uc = sym['g_xf2_prod_diag'] | 0x10000000
+                pd_uc = sym['g_xf2_prod_diag'] | UC
                 # spin_loop_id is last field of xf2_prod_diag_t (offset 84)
                 st['seen_spin_loops'].add(read(pd_uc + 84))
             if st['cur_task_prio'] == PRIO_TPCMQUEUE:
@@ -7093,7 +7105,7 @@ def repo057_usb_priority_and_wait_loop_check():
 
     try:
         # ---- Phase 1: run5v sequence (native play + 3 scrubs at 1.1 s + 1.5 s post-scrub) ----
-        put((sym['xf2_cop_watch'] | 0x10000000) + 8, 0)  # cores seen by earlier suites
+        put((sym['xf2_cop_watch'] | UC) + 8, 0)  # cores seen by earlier suites
         # Enter xf2_decode directly
         decoded_io = 0x550940
         put(decoded_io, 0)
@@ -7269,7 +7281,7 @@ def repo057_usb_priority_and_wait_loop_check():
 
         # ---- Phase 5: XF2D v8 (usb_progress_at, spin_loop_id) & XF_USB REBT crumb ----
         out_len_ptr = 0x550980
-        pd_uc = sym['g_xf2_prod_diag'] | 0x10000000
+        pd_uc = sym['g_xf2_prod_diag'] | UC
         put(pd_uc + 84, 1)  # XF2_LOOP_WORKER_ACQUIRE
         cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
         cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
@@ -7371,9 +7383,9 @@ def worker_poll_without_wake():
     cpu.mem_write(sym['g_xf2_host_state'], b'\x02')
     put(sym['g_xf2_active'], 1)
     put(0x60000000, 0x55)
-    uc_audio = sym['g_xf2'] | 0x10000000
+    uc_audio = sym['g_xf2'] | UC
     cpu.mem_write(uc_audio, bytes(0x140))
-    sync = sym['g_xf2_sync_raw'] | 0x10000000
+    sync = sym['g_xf2_sync_raw'] | UC
     cpu.mem_write(sync, bytes(224))
     state = {'ticks': 0, 'signals': 0, 'after': None}
 
@@ -7452,6 +7464,83 @@ def worker_poll_without_wake():
             cpu.mem_write(a, value)
     print('PASS worker naps 10 ms only when nobody can wake it; full queue, mailbox, session end and disarm')
 
+def cop_cache_and_cop_trip():
+    """Seek hang a14b2507-j1: the COP polled busy through 0x10000000, which stock
+    maps into its cache, timed out on its own stale line and asked for a restart
+    that never came because the COP cannot perform it."""
+    reload_os(0)
+
+    # 1. Take the cache window from stock itself. 1524f0 enables the COP cache
+    #    with (size, op, base); 111664 builds the mask register from it.
+    mask_reg = 0xf000f040
+    put(mask_reg, 0)
+    size, base = 0x4000000, 0
+    code = [read(a) for a in (0x152514 + 8, 0x152504, 0x111664)]
+    assert code == [0xe3a01640, 0xe3a03000, 0xe1841820], [hex(c) for c in code]
+    mask = ((0x0fffffff - (size - 1)) | base) & 0xffff0000
+    cached = lambda a: a < 0x40000000 and (a & mask) == base
+    assert cached(0x10379b00) and cached(0x00379b00) and not cached(0x144a8858)
+
+    # 2. Every cell the two cores hand to each other must bypass both caches.
+    for name in ('g_xf2_uc', 'g_xf2_sync_uc', 'g_xf2_prod_diag_uc'):
+        assert not cached(sym[name]), f'{name} at {sym[name]:#x} is cached'
+    raw = image[0x33f000:sym['xf2_watch_line']]
+    shared = [(sym[n], sym[n] + 32) for n in ('g_xf2_cop', 'g_xf2_dma_diag', 'xf2_watch_line', 'xf2_cop_watch')]
+    shared.append((sym['g_xf2_sync_raw'], sym['g_xf2_sync_raw'] + 192))
+    for i in range(0, len(raw) - 3, 4):
+        value = struct.unpack_from('<I', raw, i)[0]
+        if value >> 24 == 0x10 and any(lo <= value & 0xffffff < hi for lo, hi in shared):
+            raise AssertionError(f'cached shared address {value:#x} at {0x33f000 + i:#x}')
+
+    # 3. The COP waits for busy. Its cache keeps the line it first read, while
+    #    the worker clears the flag in SDRAM.
+    sync, core = sym['g_xf2_sync_raw'], 0x60000000
+    cpu.mem_write(host, b'\x02')
+    put(watch, 1)
+    saved = read(core)
+    put(core, 0xaaaaaaaa)
+    for alias in (0, 0x10000000, UC):
+        put(sync + alias, 1)
+    waits = []
+
+    def yielded(uc, addr, length, user):
+        waits.append(addr)
+        put(timer, read(timer) + 7000)
+        if len(waits) == 2:
+            put(sync + UC, 0)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    put(timer, 5000000)
+    hook = cpu.hook_add(UC_HOOK_CODE, yielded, begin=0x4001b410, end=0x4001b410)
+    call(sym['xf2_quiesce'] | 1, stop)
+    cpu.hook_del(hook)
+    assert len(waits) == 2, waits
+
+    # 4. A COP fault must reach the CPU, keep the COP's own record and restart.
+    put(cop_watch + 12, 0)
+    put(0x70000000, 0x32 << 16)
+    put(0x4001ff34, 0)
+    put(0x4001ff38, 0)
+    put(timer, 6000000)
+    reboots = []
+    hook = cpu.hook_add(UC_HOOK_CODE, lambda uc, a, n, u: reboots.append(a), begin=0xf74, end=0xf74)
+    call(sym['xf2_trip'], 0, 10, limit=20000)
+    assert not reboots, 'the COP ran the restart sequence itself'
+    assert read(cop_watch + 12) == 10
+    detail = bytes(cpu.mem_read(0x4001ff38, 40))
+    assert struct.unpack_from('<I', detail)[0] == (0x58464400 | 10)
+    put(core, 0x55555555)
+    put(timer, 6060000)
+    put(sym['g_xf2_tick'], 6000000)
+    call(sym['xf2_supervise'] | 1, 0xf74)
+    cpu.hook_del(hook)
+    assert read(0x4001ff34) == (0x5846e000 | 10)
+    assert bytes(cpu.mem_read(0x4001ff38, 40)) == detail, 'the CPU replaced the COP record'
+    put(cop_watch + 12, 0)
+    put(core, saved)
+    print('PASS COP reads shared flags past its cache; a COP fault restarts through the CPU')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -7477,3 +7566,4 @@ if not baseline:
     repo055_start_replay_and_decode_exit_tag()
     repo057_usb_priority_and_wait_loop_check()
     worker_poll_without_wake()
+    cop_cache_and_cop_trip()

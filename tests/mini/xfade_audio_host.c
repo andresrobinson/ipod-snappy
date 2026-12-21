@@ -51,10 +51,58 @@ static void schedule(unsigned trial,int late) {
     assert(producer==3);
     uint32_t faded=2u*XF_FADE_SEC*rate;
     assert(!s.emergencies);
-    assert(s.mixed==faded);
+    uint32_t total=ends[0]+ends[1]+ends[2];
+    if(late) {
+        /* A late song shortens its fade; only the last 250 ms may be held. */
+        assert(s.mixed>=XF_FADE_SEC*rate+rate/4u && s.mixed<=faded);
+        assert(heard>=total-s.mixed && heard<=total-s.mixed+XF_HOLD_MAX);
+    } else {
+        assert(s.mixed==faded);assert(heard==total-faded);
+    }
     assert(!s.saturations);free(arena);
 }
+/* A plays on while B opens, then fades over whatever is left. */
+static void late_open(uint32_t behind,uint32_t want_mixed,uint32_t want_held) {
+    const uint32_t rate=44100,end=200000;
+    xf_audio s;xf_audio_init(&s,1);
+    int16_t *arena=calloc(XF_AUDIO_CAP*2u,sizeof(int16_t)),*in=calloc(2048u,sizeof(int16_t)),out[2048];assert(arena && in);
+    assert(xf_audio_begin(&s,end,rate,32768,1,1));
+    uint32_t start=end-XF_FADE_SEC*rate;
+    for(uint32_t i=0;i<end;i+=1000)
+        while(!xf_audio_publish(&s,arena,in,1000))assert(xf_audio_render(&s,arena,out,1024));
+    assert(s.sources[0].consumed<start && xf_audio_eof(&s));
+    while(s.sources[0].consumed<start) {
+        uint32_t n=start-s.sources[0].consumed;
+        assert(xf_audio_render(&s,arena,out,n<1024?n:1024));
+    }
+    for(uint32_t left=behind;left;) {
+        uint32_t n=xf_audio_render(&s,arena,out,left<1024?left:1024);
+        if(!n)break;
+        left-=n;
+    }
+    assert(s.sources[0].held==want_held && !s.sources[0].decided);
+    assert(xf_audio_begin(&s,end,rate,32768,0,0));
+    xf_audio_bind_fade(&s.sources[0],end);
+    for(unsigned i=0;i<90;i++)assert(xf_audio_publish(&s,arena,in,1000));
+    while(s.reader==0){assert(xf_audio_render(&s,arena,out,1024));xf_audio_advance(&s);}
+    assert(s.mixed==want_mixed);
+    /* The gains must complete their sweep exactly at the end of A. */
+    uint64_t swept=(uint64_t)want_mixed*32768u/(want_mixed-1u);
+    assert(s.sources[0].mix_t==swept && s.sources[1].consumed==want_mixed);
+    free(arena);free(in);
+}
+static void short_tail(uint32_t missing,int fades) {
+    xf_audio s;xf_audio_init(&s,1);
+    int16_t *arena=calloc(XF_AUDIO_CAP*2u,sizeof(int16_t)),*in=calloc(2048u,sizeof(int16_t));assert(arena && in);
+    assert(xf_audio_begin(&s,100000u+missing,44100,32768,1,1));
+    for(unsigned i=0;i<100;i++)assert(xf_audio_publish(&s,arena,in,1000));
+    assert(!xf_audio_eof(&s) && s.sources[0].end==100000u && !!s.sources[0].eligible==fades);
+    free(arena);free(in);
+}
 int main(void) {
+    late_open(0,88200,0);late_open(20000,68200,0);late_open(77175,11025,0);
+    late_open(77175+3000,11025,3000);late_open(200000,11025,XF_HOLD_MAX);
+    short_tail(28516,1);short_tail(44100,1);short_tail(44101,0);
     for(unsigned i=0;i<65536u;i++)putchar(xf_sc_stock_adjust((uint16_t)i)+12);
     xf_gain_bindings bindings={0};uint32_t bound=99;
     assert(!xf_gain_find(&bindings,0,&bound) && bound==99);
