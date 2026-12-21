@@ -2286,7 +2286,7 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
         }
         if (cdb[2] == 'C' && cdb[3] == 'L' && cdb[4] == 'R' && cdb[5] == 'F') {
             XF_BOOT_FAULT = 0;
-            if ((XF2_PLAY ^ XF2_FAULT_TAG) <= XF_ACCOUNT) XF2_PLAY = 0;
+            if ((XF2_PLAY ^ XF2_FAULT_TAG) <= XF_FAULT_MAX) XF2_PLAY = 0;
             *xf2_fault_slot() = 0;
             return 0u;
         }
@@ -2329,9 +2329,9 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             /* Bit 7 distinguishes a fault from the two stage fields; bit 6
              * distinguishes a live current-boot fault (1) from a previous-boot cause (0). */
             uint32_t fault = 0u, live = 0u;
-            if ((XF_BOOT_FAULT ^ XF2_FAULT_TAG) - 1u < XF_ABORT) {
+            if ((XF_BOOT_FAULT ^ XF2_FAULT_TAG) - 1u < XF_FAULT_MAX) {
                 fault = XF_BOOT_FAULT ^ XF2_FAULT_TAG;
-            } else if ((play ^ XF2_FAULT_TAG) - 1u < XF_ABORT) {
+            } else if ((play ^ XF2_FAULT_TAG) - 1u < XF_FAULT_MAX) {
                 fault = play ^ XF2_FAULT_TAG;
                 live = 64u;
             }
@@ -2535,7 +2535,7 @@ uint32_t hook_boot_init(const char *name, void (*fn)(void), uint32_t arg,
     *slot = 0;
     XF_BOOT_FAULT = 0;
     XF2_PLAY = 0;
-    if ((fault ^ XF2_FAULT_TAG) - 1u < XF_ABORT) {
+    if ((fault ^ XF2_FAULT_TAG) - 1u < XF_FAULT_MAX) {
         XF_BOOT_FAULT = fault;
     }
 #endif

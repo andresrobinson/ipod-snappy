@@ -73,10 +73,23 @@ typedef struct {
 } xf2_telemetry;
 static volatile xf2_telemetry g_xf2_telem __attribute__((aligned(32)));
 #define XF2_T (*(volatile xf2_telemetry *)((uintptr_t)&g_xf2_telem|0x10000000u))
-static xf_audio g_xf2 __attribute__((aligned(32)));
+static xf_audio g_xf2 __attribute__((used,aligned(32)));
+/* Uncached SDRAM alias for g_xf2 so CPU and COP never hold stale cached
+ * copies of published/consumed/writer/reader across seeks or steady play. */
+__asm__(".equ g_xf2_uc, g_xf2 + 0x10000000");
+extern xf_audio g_xf2_uc;
+#define XF2_A (g_xf2_uc)
 static void __attribute__((target("thumb"),noinline)) xf2_check_account(void) {
-    if(xf2_fs_hooks_armed() && g_xf2_active && !xf_audio_account_ok(&g_xf2))
+    if(xf2_fs_hooks_armed() && g_xf2_active && !xf_audio_account_ok(&XF2_A))
         xf2_trip(XF_ACCOUNT);
+}
+static void __attribute__((target("thumb"),noinline)) xf2_seek_crumb(int set) {
+    volatile uint32_t *slot = xf2_fault_slot();
+    if(set) {
+        if(xf2_fs_hooks_armed() && !*slot)*slot = XF2_FAULT_TAG | XF_SEEK;
+    } else if(*slot == (XF2_FAULT_TAG | XF_SEEK)) {
+        *slot = 0;
+    }
 }
 static int16_t *g_xf2_arena;
 /* Dedicated 32-byte cache line for UI-written session policy/gain controls,
@@ -156,19 +169,19 @@ static uint32_t __attribute__((target("arm"),noinline)) xf2_largest(void) {
 }
 /* Only under CPU exclusion; USB copies the uncached, sequence-committed ring. */
 static void __attribute__((target("thumb"),noinline)) xf2_event_record(uint32_t kind) {
-    XF2_T.saturations_lo=(uint32_t)g_xf2.saturations;XF2_T.saturations_hi=(uint32_t)(g_xf2.saturations>>32);
+    XF2_T.saturations_lo=(uint32_t)XF2_A.saturations;XF2_T.saturations_hi=(uint32_t)(XF2_A.saturations>>32);
     XF2_T.cop_frames=XF2_COP[1];XF2_T.cop_wrong_core=XF2_COP[2];
     XF2_T.underruns=XF2_COP[4];
     uint32_t seq=XF2_T.total+1u;
     volatile xf2_event *e=&XF2_T.events[(seq-1u)&63u];
-    const xf_audio_source *a=&g_xf2.sources[g_xf2.reader&1u], *b=&g_xf2.sources[(g_xf2.reader+1u)&1u];
+    const xf_audio_source *a=&XF2_A.sources[XF2_A.reader&1u], *b=&XF2_A.sources[(XF2_A.reader+1u)&1u];
     if(kind==3u && a->id>b->id){const xf_audio_source *old=a;a=b;b=old;}
-    e->seq=0;e->kind=kind;e->usec=PP5020_USEC_TIMER;e->epoch=g_xf2.epoch;
+    e->seq=0;e->kind=kind;e->usec=PP5020_USEC_TIMER;e->epoch=XF2_A.epoch;
     e->a=a->id;e->b=b->id;e->a_position=a->consumed;e->b_position=b->consumed;
-    e->margin=g_xf2.margin;e->used=xf_audio_used(&g_xf2);e->low_water=g_xf2.low_water;
-    e->emergencies=g_xf2.emergencies;e->underruns=XF2_T.underruns;
+    e->margin=XF2_A.margin;e->used=xf_audio_used(&XF2_A);e->low_water=XF2_A.low_water;
+    e->emergencies=XF2_A.emergencies;e->underruns=XF2_T.underruns;
     e->gain_a=a->gain;e->gain_b=b->gain;e->arena_status=XF2_T.arena_status;
-    e->seq=seq;XF2_T.total=seq;XF2_T.emergencies=g_xf2.emergencies;XF2_T.low_water=g_xf2.low_water;
+    e->seq=seq;XF2_T.total=seq;XF2_T.emergencies=XF2_A.emergencies;XF2_T.low_water=XF2_A.low_water;
 }
 static xf_history g_xf2_history;
 void __attribute__((target("thumb"))) xf2_xf2s_cov_fill(uint32_t *d) {
@@ -182,7 +195,7 @@ void __attribute__((target("thumb"))) xf2_xf2s_cov_fill(uint32_t *d) {
 #ifndef XF2_DECODE_WAIT_CAP
 #define XF2_DECODE_WAIT_CAP 5000000u
 #endif
-#define XF2_WORKER_RENDER_CHUNK 4u
+#define XF2_WORKER_RENDER_CHUNK 32u
 #define XF2_WAIT_US 100000u
 #define XF2_STEREO_FRAME_BYTES 4u
 static void __attribute__((target("thumb"),noinline)) xf2_open_mark(uint32_t step) {
@@ -211,7 +224,8 @@ static void __attribute__((target("thumb"),noinline)) xf2_boot(void) {
         XF2_T.arena=(uint32_t)g_xf2_arena;XF2_T.arena_status=g_xf2_enabled?1u:3u;
         XF2_T.disabled=g_xf2_enabled?0u:1u;
         xf2_stage(3);
-        xf_audio_init(&g_xf2,g_xf2_epoch);
+        STOCK_CACHE_FLUSH();
+        xf_audio_init(&XF2_A,g_xf2_epoch);
         uint32_t irq=xf2_irq();xf2_event_record(1);xf2_restore(irq);
         return;
     }
@@ -229,7 +243,8 @@ static void __attribute__((target("thumb"),noinline)) xf2_boot(void) {
     XF2_T.arena=(uint32_t)g_xf2_arena;XF2_T.arena_status=raw?(g_xf2_enabled?1u:3u):2u;
     XF2_T.disabled=g_xf2_enabled?0u:1u;
     xf2_stage(3);
-    xf_audio_init(&g_xf2,g_xf2_epoch);
+    STOCK_CACHE_FLUSH();
+    xf_audio_init(&XF2_A,g_xf2_epoch);
     uint32_t irq=xf2_irq();xf2_event_record(1);xf2_restore(irq);
 }
 static xf_audio_marks g_xf2_gained;
@@ -428,7 +443,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_signal_ready(uint8_t *
     uint32_t irq=xf2_irq();
     int wake=g_xf2_active && !g_xf2_busy &&
         (g_xf2_sleeping || *(volatile uint32_t *)(q+0x1fc0u)!=0u) &&
-        xf_audio_available(&g_xf2,XF_AUDIO_BLOCK)!=0;
+        xf_audio_available(&XF2_A,XF_AUDIO_BLOCK)!=0;
     if(wake)g_xf2_sleeping=1u;
     xf2_restore(irq);
     if(wake)xf2_signal(q);
@@ -448,9 +463,9 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
     g_xf2_prod_diag.worker_ready_cnt++;
     uint8_t state=(*(uint8_t **)(q+0x5c))[0x2994];
     uint32_t playing=!g_xf2_polling && !g_xf2_disarming && state!=1 && state!=2;
-    xf_audio_advance(&g_xf2);
+    xf_audio_advance(&XF2_A);
     xf2_check_account();
-    uint32_t n=playing?xf_audio_available(&g_xf2,XF_AUDIO_BLOCK):0;
+    uint32_t n=playing?xf_audio_available(&XF2_A,XF_AUDIO_BLOCK):0;
     /* Never busy-yield on a publication gap: sleep on the stock mailbox
      * so the producer can decode and wake us via xf2_signal_ready().
      * Real stalls are caught by xf2_audio_watch (0x17, 1.5 s) -> REBT. */
@@ -512,15 +527,15 @@ static uint32_t __attribute__((target("thumb"),noinline)) xf2_process(uint8_t *e
         return ((uint32_t(*)(uint8_t *,uint8_t *,uint8_t *,uint32_t))0x10ca64u)(engine,format,pcm,bytes);
     }
     xf2_play(5);
-    uint32_t bt0=PP5020_USEC_TIMER,irq=xf2_irq(),old_decided=xf_audio_current(&g_xf2)->decided;
-    if(!(g_last_menu_mask&MENU_BIT_CROSSFADE) && !old_decided)xf_audio_current(&g_xf2)->eligible=0;
+    uint32_t bt0=PP5020_USEC_TIMER,irq=xf2_irq(),old_decided=xf_audio_current(&XF2_A)->decided;
+    if(!(g_last_menu_mask&MENU_BIT_CROSSFADE) && !old_decided)xf_audio_current(&XF2_A)->eligible=0;
     uint32_t pool_bytes=*(uint32_t *)(*(uint8_t **)(q+0x60u)+0x2cu);
     uint32_t wanted=pool_bytes/8u;if(wanted>XF_AUDIO_BLOCK)wanted=XF_AUDIO_BLOCK;
     uint32_t rendered=0;
     while(rendered<wanted) {
         uint32_t chunk=wanted-rendered;
         if(chunk>XF2_WORKER_RENDER_CHUNK)chunk=XF2_WORKER_RENDER_CHUNK;
-        uint32_t n=xf_audio_render(&g_xf2,g_xf2_arena,(int16_t *)(pcm+(rendered*XF2_STEREO_FRAME_BYTES)),chunk);
+        uint32_t n=xf_audio_render(&XF2_A,g_xf2_arena,(int16_t *)(pcm+(rendered*XF2_STEREO_FRAME_BYTES)),chunk);
         if(!n)break;
         rendered+=n;
         xf2_restore(irq);
@@ -528,10 +543,9 @@ static uint32_t __attribute__((target("thumb"),noinline)) xf2_process(uint8_t *e
     }
     g_xf2_bytes=rendered*XF2_STEREO_FRAME_BYTES;
     xf2_check_account();
-    int crossfade_ok=!old_decided && xf_audio_current(&g_xf2)->decided;
+    int crossfade_ok=!old_decided && xf_audio_current(&XF2_A)->decided;
     if(crossfade_ok)xf2_event_record(4);
     xf2_restore(irq);
-    if(rendered)STOCK_CACHE_FLUSH();
     /* Stock EQ wrapper ABI: (pcmq, coefficient/state pointer, PCM, input bytes).
      * One global history on the mix; no per-source EQ execution. */
     void *eq=((void *(*)(void *))0x20c10u)(q);
@@ -539,7 +553,7 @@ static uint32_t __attribute__((target("thumb"),noinline)) xf2_process(uint8_t *e
         /* EQ only reads rate/channels/bits from this format descriptor (133be8,
          * IRAM 400008cc). Keep B setup's live queue descriptor untouched. */
         uint32_t descriptor[38]={0};
-        descriptor[0x8cu/4u]=xf_audio_current(&g_xf2)->rate;
+        descriptor[0x8cu/4u]=xf_audio_current(&XF2_A)->rate;
         ((uint8_t *)descriptor)[0x94u]=2;((uint8_t *)descriptor)[0x95u]=16;
         ((void(*)(void *,void *,void *,uint32_t))0x133be8u)(descriptor,eq,pcm,g_xf2_bytes);
     }
@@ -560,12 +574,12 @@ void __attribute__((target("thumb"),noinline)) xf2_worker_done(void) {
         if(engine)(*(uint32_t *)(engine+0x1954u))++;
         /* Publish only after pack/commit. A replacement slot releases
          * the fence, even when a probe already advanced the reader. */
-        if(g_xf2.starved==2u && !XF2_COP[7])XF2_T.coverage.fault++;
-        XF2_COP[7]=g_xf2.starved?(uintptr_t)engine:0;
+        if(XF2_A.starved==2u && !XF2_COP[7])XF2_T.coverage.fault++;
+        XF2_COP[7]=XF2_A.starved?(uintptr_t)engine:0;
         g_xf2_worker_at=PP5020_USEC_TIMER;
         xf2_play(6);
         XF2_T.dma_commits++;
-        XF2_T.low_water=g_xf2.low_water;
+        XF2_T.low_water=XF2_A.low_water;
         g_xf2_busy=0;
     }
 }
@@ -585,7 +599,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_cancel(uint8_t *q) {
     uint32_t irq=xf2_irq();
     if(g_xf2_busy){xf2_restore(irq);return;}
     XF2_COP[7]=XF2_COP[3]=0;
-    xf_audio_cancel(&g_xf2);xf2_event_record(6);xf2_restore(irq);
+    xf_audio_cancel(&XF2_A);xf2_event_record(6);xf2_restore(irq);
     if(!q)return;
     STOCK_PCMQ_FLUSH(q);
     /* STOP is idempotent at 11ee18. Before START the worker may
@@ -606,7 +620,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_cancel(uint8_t *q) {
     ((void (*)(void *))0x1207d4u)(engine);
     *(uint32_t *)(engine+0x28)=0;
     g_xf2_polling=0;
-    irq=xf2_irq();uint32_t errors=g_xf2.emergencies;(void)xf_audio_cancel_ack(&g_xf2,++g_xf2_epoch,1,1);g_xf2.emergencies=errors;g_xf2_gained=(xf_audio_marks){0};xf2_restore(irq);
+    irq=xf2_irq();uint32_t errors=XF2_A.emergencies;(void)xf_audio_cancel_ack(&XF2_A,++g_xf2_epoch,1,1);XF2_A.emergencies=errors;g_xf2_gained=(xf_audio_marks){0};xf2_restore(irq);
     STOCK_CACHE_FLUSH();
 }
 static void __attribute__((target("thumb"),noinline)) xf2_handback(uint8_t *engine,uint8_t *q) {
@@ -656,12 +670,12 @@ static void __attribute__((target("thumb"),noinline)) xf2_start_dma(uint8_t *eng
     uint8_t state=engine[0x2994u];
     /* Only immutable callback identity and a run gate cross to DMA context. */
     XF2_COP[6]=*(uint32_t *)((uint8_t *)q+0x6cu);
-    XF2_COP[3]=g_xf2_active && g_xf2.started && *(uint32_t *)(engine+0x1940u) &&
-        state!=1u && state!=2u && (g_xf2.reader<g_xf2.writer || g_has_next_track);
+    XF2_COP[3]=g_xf2_active && XF2_A.started && *(uint32_t *)(engine+0x1940u) &&
+        state!=1u && state!=2u && (XF2_A.reader<XF2_A.writer || g_has_next_track);
     if(XF2_T.underruns!=XF2_COP[4]) {
         uint32_t irq=xf2_irq();xf2_event_record(8);xf2_restore(irq);
     }
-    if(xf2_fs_hooks_armed() && !xf2_dma_starved(engine) && *(int32_t *)(engine+0x1954u)>=(xf_audio_current(&g_xf2)->eof?1:2) && state!=1u && state!=2u) {
+    if(xf2_fs_hooks_armed() && !xf2_dma_starved(engine) && *(int32_t *)(engine+0x1954u)>=(xf_audio_current(&XF2_A)->eof?1:2) && state!=1u && state!=2u) {
         if(!*(uint32_t *)(engine+0x1940u)){IRAM_PCMQ_START(q);xf2_play(7);*(uint32_t *)(engine+0x1940u)=1;}
         else if(*(uint32_t *)(engine+0x28u)){IRAM_PCMQ_RESUME(q);*(uint32_t *)(engine+0x28u)=0;}
     }
@@ -673,8 +687,8 @@ static void __attribute__((target("thumb"),noinline)) xf2_start_dma(uint8_t *eng
  * and published. This retains the one decoder and creates no feeder task. */
 static int __attribute__((target("thumb"),noinline)) xf2_source_begin(uint32_t end,uint32_t rate,uint32_t channels,int eligible,int successor) {
     uint32_t irq=xf2_irq();
-    int ok=xf_audio_begin(&g_xf2,end,rate,(uint16_t)g_xf2_decode_gain,eligible,successor);
-    if(ok)xf_audio_attach(&g_xf2,&XF2_T.coverage,&g_xf2_history,channels,
+    int ok=xf_audio_begin(&XF2_A,end,rate,(uint16_t)g_xf2_decode_gain,eligible,successor);
+    if(ok)xf_audio_attach(&XF2_A,&XF2_T.coverage,&g_xf2_history,channels,
                           successor && !g_xfade_next_ok);
     xf2_restore(irq);
     if(ok)STOCK_CACHE_FLUSH();
@@ -724,7 +738,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_decode(uint8_t *engine,
     if(!g_xf2_active && !g_xf2_stock_track) {
         if(g_seamless_active){g_seamless_active=0;STOCK_EOF_DRAIN(engine);}
         g_ring_wr=g_ring_rd=g_fifo_len=0;
-        uint32_t errors=g_xf2.emergencies;xf_audio_init(&g_xf2,++g_xf2_epoch);g_xf2.emergencies=errors;
+        uint32_t errors=XF2_A.emergencies;xf_audio_init(&XF2_A,++g_xf2_epoch);XF2_A.emergencies=errors;
         STOCK_CACHE_FLUSH();
         /* The worker can already be asleep on the stock mailbox. */
         g_xf2_worker_at=PP5020_USEC_TIMER;
@@ -750,6 +764,7 @@ start_source:
         if(seek)goto restart_seek;
         IRAM_YIELD();
     }
+    xf2_seek_crumb(0);
     xf2_play(3);
     if(seek)IRAM_YIELD();
     XF2_COP[0]=1u;
@@ -764,7 +779,7 @@ start_source:
         if(!xf2_fs_hooks_armed() && !flight)goto handback;
         int eof=codec_is_eof(codec)!=0;
         if(!flight && (engine[0x2994u]==1u || engine[0x2994u]==2u))goto poll_commands;
-        if(!flight && !eof && wr-rd<7u && (decoded>=end || xf_audio_room(&g_xf2)>0u)) {
+        if(!flight && !eof && wr-rd<7u && (decoded>=end || xf_audio_room(&XF2_A)>0u)) {
             uint8_t *out=scratch_slot(wr&7u);
             if(codec_decode_frame(codec,out,1000u)){flight=1;g_xf2_prod_diag.flight=1;did_work=1;}
         }
@@ -791,9 +806,9 @@ start_source:
             uint32_t slot=rd&7u,n=(lengths[slot]-partial)/frame_bytes;
             if(n>XF_AUDIO_BLOCK)n=XF_AUDIO_BLOCK;
             const int16_t *pcm=(const int16_t *)((uintptr_t)(scratch_slot(slot)+offsets[slot]+partial)|0x10000000u);
-            irq=xf2_irq();uint32_t old=g_xf2.sources[(g_xf2.writer-1u)&1u].published;
+            irq=xf2_irq();uint32_t old=XF2_A.sources[(XF2_A.writer-1u)&1u].published;
             xf2_check_account();
-            uint32_t room=xf_audio_room(&g_xf2);
+            uint32_t room=xf_audio_room(&XF2_A);
             if(n>room)n=room;
             /* Only this producer can consume room. Let the worker and
              * interrupts run between bounded, completely published slices. */
@@ -801,19 +816,18 @@ start_source:
             while(sent<n) {
                 uint32_t chunk=n-sent;
                 if(chunk>XF2_WORKER_RENDER_CHUNK)chunk=XF2_WORKER_RENDER_CHUNK;
-                if(!xf_audio_publish_format(&g_xf2,g_xf2_arena,
+                if(!xf_audio_publish_format(&XF2_A,g_xf2_arena,
                         (const uint8_t *)pcm+sent*frame_bytes,chunk,channels,bits))break;
                 sent+=chunk;
                 xf2_restore(irq);
                 irq=xf2_irq();
             }
             xf2_check_account();
-            const xf_audio_source *source=&g_xf2.sources[(g_xf2.writer-1u)&1u];
+            const xf_audio_source *source=&XF2_A.sources[(XF2_A.writer-1u)&1u];
             if(source->id>1u && old<XF_AUDIO_BLOCK && source->published>=XF_AUDIO_BLOCK) {
                 xf2_event_record(3);
             }
             xf2_restore(irq);
-            if(sent)STOCK_CACHE_FLUSH();
             if(sent || lengths[slot]==partial) {
                 if(!old && sent)xf2_play(4);
                 partial+=sent*frame_bytes;if(partial==lengths[slot]){rd++;partial=0;}
@@ -824,7 +838,7 @@ start_source:
         xf2_signal_ready(q);
         xf2_start_dma(engine,q);
         if(eof && !flight && rd==wr) {
-            irq=xf2_irq();int complete=xf_audio_eof(&g_xf2);XF2_T.retired_a+=wr;
+            irq=xf2_irq();int complete=xf_audio_eof(&XF2_A);XF2_T.retired_a+=wr;
             if(!complete)XF2_T.fallback++;
             xf2_event_record(7);xf2_restore(irq);STOCK_CACHE_FLUSH();xf2_signal(q);break;
         }
@@ -842,13 +856,14 @@ poll_commands:
     if(stopped){
         xf2_cancel(q);
 detached:
+        xf2_seek_crumb(0);
         g_xf2_active=0;XF2_COP[0]=XF2_COP[3]=0;g_seamless_active=0;
     } else if(STOCK_CHECK_PENDING(engine,2)==0 && g_has_next_track)g_seamless_active=1;
     else {
         /* Stop may supersede a predicted successor. */
-        irq=xf2_irq();g_xf2.sources[(g_xf2.writer-1u)&1u].eligible=0;xf2_restore(irq);
+        irq=xf2_irq();XF2_A.sources[(XF2_A.writer-1u)&1u].eligible=0;xf2_restore(irq);
         /* Natural playlist end: finish real PCM, including a short final slot. */
-        for(uint32_t tail_spins=0;g_xf2.reader<g_xf2.writer;tail_spins++) {
+        for(uint32_t tail_spins=0;XF2_A.reader<XF2_A.writer;tail_spins++) {
             /* Waiting only for output here. Commit age still bounds
              * the worker, and a nonreturning poll expires separately. */
             g_xf2_decode_at=PP5020_USEC_TIMER;
@@ -872,6 +887,9 @@ detached:
     return 1;
 
 restart_seek:
+    /* Pre-write 0x1B XF_SEEK before touching cancel/PCMQ so even an unhooked
+     * reset during a native seek leaves a diagnostic cause in IRAM. */
+    xf2_seek_crumb(1);
     /* No COP writer is in flight at any poll site. Re-enter normal
      * admission with empty scratch indices, including during tail drain. */
     xf2_cancel(q);
@@ -886,6 +904,7 @@ restart_seek:
     goto start_source;
 
 handback:
+    xf2_seek_crumb(0);
     xf2_handback(engine,q);
     g_xf2_track_owner=XF2_OWNER_STOCK;
     g_xf2_decline_reason=XF2_DECLINE_HANDBACK;
@@ -960,9 +979,9 @@ static void __attribute__((target("thumb"),noinline)) xf2_drain(uint8_t *engine)
     /* When C is incompatible, A may still be mixing with B. End only
      * the writer's outgoing edge, preserving the earlier join. */
     uint32_t irq=xf2_irq();
-    g_xf2.sources[(g_xf2.writer-1u)&1u].eligible=0;
+    XF2_A.sources[(XF2_A.writer-1u)&1u].eligible=0;
     xf2_restore(irq);
-    for(uint32_t spin=0;xf2_fs_hooks_armed() && g_xf2.reader<g_xf2.writer;spin++){
+    for(uint32_t spin=0;xf2_fs_hooks_armed() && XF2_A.reader<XF2_A.writer;spin++){
         g_xf2_decode_at=PP5020_USEC_TIMER;
         if(spin>=XF2_DECODE_WAIT_CAP)xf2_trip(XF_DRAIN);
         xf2_start_dma(engine,q);xf2_signal(q);IRAM_YIELD();
@@ -1037,15 +1056,15 @@ const void * __attribute__((target("thumb"),noinline)) xf2_diag_snapshot(uint32_
     *p++ = XF2_DIAG_VERSION;
     *p++ = sizeof(xf2_diag_t);
     *p++ = PP5020_USEC_TIMER;
-    *p++ = g_xf2.writer;
-    *p++ = g_xf2.reader;
-    *p++ = xf_audio_used(&g_xf2);
-    const xf_audio_source *a = &g_xf2.sources[g_xf2.reader & 1u];
+    *p++ = XF2_A.writer;
+    *p++ = XF2_A.reader;
+    *p++ = xf_audio_used(&XF2_A);
+    const xf_audio_source *a = &XF2_A.sources[XF2_A.reader & 1u];
     *p++ = a->published;
     *p++ = a->consumed;
     *p++ = a->end;
-    *p++ = (g_xf2.started & 1u) | ((g_xf2.paused & 1u) << 1) |
-        ((g_xf2.cancelled & 1u) << 2) | ((g_xf2.starved & 3u) << 4) |
+    *p++ = (XF2_A.started & 1u) | ((XF2_A.paused & 1u) << 1) |
+        ((XF2_A.cancelled & 1u) << 2) | ((XF2_A.starved & 3u) << 4) |
         ((a->eof & 1u) << 8) | ((a->eligible & 1u) << 9) |
         ((a->decided & 1u) << 10) | ((a->fading & 1u) << 11);
     volatile uint8_t *e = g_audio_engine ? g_audio_engine :
@@ -1085,7 +1104,7 @@ const void * __attribute__((target("thumb"),noinline)) xf2_diag_snapshot(uint32_
     *p++ = g_xf2_prod_diag.last_read_off;
     *p++ = g_xf2_prod_diag.file_chunk_idx;
     *p++ = (g_xf2_host_scsi_code & 0xffu) | ((XF2_T.fallback & 0xffu) << 8) |
-        ((g_xf2.emergencies & 0xffu) << 16) | ((XF2_T.coverage.fault & 0xffu) << 24);
+        ((XF2_A.emergencies & 0xffu) << 16) | ((XF2_T.coverage.fault & 0xffu) << 24);
     *p++ = (g_xf2_producing != 0u) | ((g_xf2_busy != 0u) << 1) |
         ((g_xf2_sleeping != 0u) << 2) | ((g_xf2_active != 0u) << 3) |
         ((g_xf2_polling != 0u) << 4) | ((g_xf2_disarming != 0u) << 5) |

@@ -734,7 +734,7 @@ def song_prime_and_recovery():
     eff_pregap = pregap_f - 1024
     primed = (1024 - (eff_pregap % 1024)) + 1024 + 1024
     assert primed == 3008 and (primed * 1000) // 44100 == 68
-    gxf2 = sym['g_xf2']
+    gxf2 = sym.get('g_xf2_uc', sym['g_xf2'])
     put(gxf2 + 0x00, 1)           # sources[0].id
     put(gxf2 + 0x08, primed)      # sources[0].published
     put(gxf2 + 0x0c, samples_f)   # sources[0].end = 8483516
@@ -910,8 +910,9 @@ def song_prime_and_recovery():
         if addr == ev_sig:
             wakes_seen += 1
             # Check whether the spool actually has audio available when woken.
-            pub = read(sym['g_xf2'] + 0x08)
-            con = read(sym['g_xf2'] + 0x40)
+            gxf2_a = sym.get('g_xf2_uc', sym['g_xf2'])
+            pub = read(gxf2_a + 0x08)
+            con = read(gxf2_a + 0x40)
             if pub <= con:
                 spurious_wakes += 1
             if not lost_wake_injected:
@@ -1764,7 +1765,7 @@ def accounting_real_song_start_seek_and_guard():
             pc = cpu.reg_read(UC_ARM_REG_PC)
             return pc | 1 if (cpu.reg_read(UC_ARM_REG_CPSR) & 0x20) else pc
 
-        gxf2 = sym['g_xf2']
+        gxf2 = sym.get('g_xf2_uc', sym['g_xf2'])
         sim_start = now_us
         while now_us - sim_start < 10_500_000:
             put(timer, now_us)
@@ -1839,11 +1840,15 @@ def accounting_real_song_start_seek_and_guard():
     assert samples_out >= 10 * 44100, f'audio did not advance past 10 s: {samples_out}'
     assert frames_dec > 440, f'producer did not continue past 10 s: frames={frames_dec}'
     assert min_used == 0 or min_used < 300000
-    assert cache_flushes >= 100, f'expected cache flushes on publish/render/cancel, got {cache_flushes}'
+    if 'g_xf2_uc' in sym:
+        assert cache_flushes < 1000, f'expected low flush count with uncached g_xf2_uc, got {cache_flushes}'
+    else:
+        assert cache_flushes >= 100, f'expected cache flushes on publish/render/cancel, got {cache_flushes}'
 
     # Verify XF_ACCOUNT (0x1A = 26) REBT guard when invariant breaks while armed
     put(0x4001ff34, 0)
-    a_off = sym['g_xf2'] + (read(sym['g_xf2'] + 0xe0) & 1) * 0x60
+    gxf2_a = sym.get('g_xf2_uc', sym['g_xf2'])
+    a_off = gxf2_a + (read(gxf2_a + 0xe0) & 1) * 0x60
     pub_now = read(a_off + 0x08)
     put(a_off + 0x40, pub_now + 1024)  # inject consumed > published underflow
     put(timer, now_us + 60000)
@@ -1862,6 +1867,7 @@ def accounting_real_song_start_seek_and_guard():
         cpu.hook_del(rh)
     assert rebt_hit, 'broken accounting invariant did not trip REBT'
     assert read(0x4001ff34) == 0x5846e01a, f'expected XF_ACCOUNT (0x5846e01a), got {hex(read(0x4001ff34))}'
+    reload_os(0x1a)
     print(f'PASS real-song start (91 ms) + seek + >10 s ({frames_dec} frames, {samples_out} samples, used=[{min_used},{max_used}]) + 0x1A XF_ACCOUNT REBT guard')
 
 
@@ -2318,6 +2324,300 @@ def stock_owned_and_ownership_tests():
     print('PASS REPO-035: native real-song ownership, stock-owned last-15s/track-change, 0x17 stock freeze, and stock-owned DSAR revival')
 
 
+def native_seek_and_headroom_check():
+    """REPO-037: verify (1) 0x1A XF_ACCOUNT & 0x1B XF_SEEK retention across reboot and CLRF,
+    (2) real-song 0x233a72d0 native play -> seek to ~15 s at pos ~2.2 s with 0x1B pre-write
+        crumb set during cancel and cleared on seek completion (plus unhooked-reset crumb),
+    (3) decoder headroom >= 2x real-time (0 per-block CPU flushes, arena fills ahead > 34 k)."""
+    assert 'g_xf2_uc' in sym, 'missing g_xf2_uc uncached alias'
+    assert sym['g_xf2_uc'] == (sym['g_xf2'] | 0x10000000), (
+        f'g_xf2_uc mismatch: {hex(sym["g_xf2_uc"])} vs {hex(sym["g_xf2"] | 0x10000000)}')
+    assert (sym['g_xf2'] & 31) == 0, f'g_xf2 not 32-byte aligned: {hex(sym["g_xf2"])}'
+
+    # (1) Verify 0x1A (XF_ACCOUNT) and 0x1B (XF_SEEK) survive reboot into XF2S, and CLRF clears them.
+    put(0x70000000, 0x32 << 16)
+    put(0x60000000, 0x55)
+    for cause in (0x1a, 0x1b):
+        put(0x4001ff34, 0x5846e000 | cause)
+        reload_os(cause)
+        assert read(watch + 20) == (0x5846e000 | cause), (
+            f'XF_BOOT_FAULT dropped cause 0x{cause:02x}: {hex(read(watch + 20))}')
+        # Verify CLRF clears it
+        cpu.mem_write(cmd, bytes(12) + b'\xf7BCLRF' + bytes(16))
+        call(0xa7984, 0xa7988, 0, cmd)
+        assert read(watch + 20) == 0 and read(0x4001ff34) == 0, f'CLRF did not clear 0x{cause:02x}'
+
+    # (2) & (3) Real-song 0x233a72d0: native play to ~2.2 s, seek to 15.0 s, verify 0x1B crumb
+    # during xf2_cancel, clear after seek, 0 per-block CPU cache flushes, and >= 2x decode headroom.
+    reload_os(0)
+    cpu.mem_write(0x40008000, image[0x338bb8:0x33d244])
+    for addr in (0x3f4c4, 0xa693c, 0x45d80, 0x112544, 0x114d3c, 0x11a280,
+                 0xe44fc, 0xe5734, 0xf5078, 0xf4668, 0x9a908, 0x7727c,
+                 0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
+                 0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
+                 0x14e8b8, 0x109f8c, 0x143c80,
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                 0x4001b4bc, 0x4001b5b4):
+        put(addr, 0xe12fff1e)
+    cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+    cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+    cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))
+    cpu.mem_write(0x10ca64, struct.pack('<II', 0xe1a00003, 0xe12fff1e))
+    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_enabled'], 1)
+    put(sym['g_xf2_policy'], 1)
+    put(sym['g_xf2_sc'], 0)
+    put(sym['g_xf2_stock_track'], 0)
+    put(sym['g_xf2_active'], 0)
+    put(sym['g_xf2_busy'], 0)
+    put(sym['g_xf2_sleeping'], 0)
+    put(sym['g_xf2_polling'], 0)
+    put(sym['g_xf2_opening'], 0)
+    put(sym['g_xf2_disarming'], 0)
+    put(sym['g_xf2_need_handback'], 0)
+    put(sym['g_has_next_track'], 0)
+    put(sym['g_seamless_active'], 0)
+    put(sym['g_ring_wr'], 0)
+    put(sym['g_ring_rd'], 0)
+    put(sym['g_fifo_len'], 0)
+    put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_scratch_buf'], 0x14100000)
+    put(sym['g_fifo_buf'], 0x14020000)
+
+    now_us = 30_000_000
+    put(timer, now_us - 50000)
+    put(0x60004000, 1)
+    put(0x60004020, 1)
+    put(0x6000402c, 0)
+    put(0x60005000, 0x80000000)
+    put(0x60000000, 0x55)
+    put(0x642b8, 0xe12fff1e)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    put(timer, now_us)
+
+    engine, queue, pool, codec = 0x520000, 0x530000, 0x540000, 0x560000
+    cpu.mem_write(engine, bytes(0x9200))
+    cpu.mem_write(queue, bytes(0x2100))
+    cpu.mem_write(pool, bytes(0x100))
+    cpu.mem_write(codec, bytes(0x3000))
+
+    pregap_f, samples_f = 2112, 8483516
+    mhit_buf, path_buf, track_obj = 0x506000, 0x507000, 0x505000
+    h_f = bytearray(0xf4)
+    h_f[0:4] = b'mhit'
+    struct.pack_into('<I', h_f, 0xb8, pregap_f)
+    struct.pack_into('<I', h_f, 0xbc, samples_f)
+    loc_str = ':iPod_Control:Music:F12:REPO037.m4a'
+    loc_bytes = loc_str.encode('ascii') + b'\x00'
+    cpu.mem_write(mhit_buf, bytes(h_f))
+    cpu.reg_write(UC_ARM_REG_R2, len(h_f))
+    call(sym['hook_mhit_parsed'], stop, mhit_buf, len(h_f))
+    cpu.mem_write(path_buf, loc_bytes)
+    cpu.reg_write(UC_ARM_REG_R2, len(loc_str))
+    call(sym['hook_location_parsed'], stop, track_obj, path_buf)
+    cpu.mem_write(path_buf, loc_bytes)
+    put(path_buf + 0x10c, 107)
+    cpu.reg_write(UC_ARM_REG_R2, 255)
+    call(sym['hook_mfil_queue'], stop, path_buf, path_buf + 0x200)
+    cpu.mem_write(engine + 0x1740, b'107.m4a\x00')
+
+    put(engine + 0x2e40, 44100)
+    cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+    put(engine + 0x2e80, queue)
+    put(engine + 0x90c8, 4096)
+    put(engine + 0x1310, 1)
+    put(queue + 0x18, 1)
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    cpu.mem_write(queue + 0x94, bytes([2, 16]))
+    put(0x144b1948, 4096)
+    put(0x144b194c, 4096)
+    put(pool + 0x2c, 8192)
+
+    box, ring_buf = queue + 0x1f7c, 0x572000
+    ev_obj, ev_vt, ev_sig, ev_wait = 0x570000, 0x570010, 0x570100, 0x570104
+    for i in range(16):
+        put(ring_buf + i * 16, sym['xf2_notice'])
+        put(ring_buf + i * 16 + 4, 0)
+    put(box, ev_obj)
+    put(box + 0x30, ring_buf)
+    put(box + 0x34, 16)
+    put(box + 0x38, 16)
+    put(box + 0x3c, 0)
+    put(box + 0x40, 0)
+    put(box + 0x44, 1)
+    put(ev_obj, ev_vt)
+    put(ev_vt + 0, ev_sig - ev_vt)
+    put(ev_vt + 4, ev_wait - ev_vt)
+    put(ev_sig, 0xe12fff1e)
+    put(ev_wait, 0xe12fff1e)
+
+    aac_vt = 0x2398c
+    put(codec, aac_vt)
+    put(codec + 0x2d14, 0)
+    obj = read(0x1dc98)
+    put(obj + 8, 0)
+    fn_decode = aac_vt + read(aac_vt + 0x0c)
+    fn_eof = aac_vt + read(aac_vt + 0x14)
+    fn_fbytes = aac_vt + read(aac_vt + 0x20)
+    cpu.mem_write(fn_decode, struct.pack('<II', 0xe3a00001, 0xe12fff1e))
+    cpu.mem_write(fn_eof, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+    cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+    cpu.ctl_flush_tb()
+
+    put(timer, now_us)
+    put(sym['g_xf2_tick'], now_us)
+    put(sym['g_xf2_ui_at'], now_us)
+    put(0x4001ff34, 0)
+
+    st = {
+        'worker_sleeping': False, 'event_pending': False, 'pool_used': 0,
+        'dma_started': False, 'dma_next_retire_us': 0, 'decode_ready_us': None,
+        'yield_reason': None, 'non_cop_flushes': 0, 'cop_flushes': 0, 'in_cop': False,
+        'yields': 0, 'seek_requested': False, 'seek_done': False,
+        'crumb_seen_in_cancel': False, 'pre_seek_max_used': 0, 'post_seek_max_used': 0,
+        'pre_seek_frames': 0,
+    }
+    xf2_cancel_addr = sym['xf2_cancel'] & ~1
+
+    def h37(uc, addr, size, user_data):
+        if addr == 0x642b8:
+            if st['in_cop']:
+                st['cop_flushes'] += 1
+            else:
+                st['non_cop_flushes'] += 1
+        elif addr == xf2_cancel_addr:
+            if st['seek_done'] and read(0x4001ff34) == 0x5846e01b:
+                st['crumb_seen_in_cancel'] = True
+        elif addr == ev_sig:
+            st['event_pending'] = True
+            st['worker_sleeping'] = False
+        elif addr == ev_wait:
+            if st['event_pending']:
+                st['event_pending'] = False
+            else:
+                st['worker_sleeping'] = True
+                st['yield_reason'] = 'wait'
+                uc.emu_stop()
+        elif addr == 0x4001b410:
+            st['yields'] += 1
+            st['yield_reason'] = 'yield'
+            uc.emu_stop()
+        elif addr == 0x4001da50:
+            out_ptr = uc.reg_read(UC_ARM_REG_R1)
+            put(out_ptr, 0x580000 + (st['pool_used'] & 31) * 4096 if st['pool_used'] < 32 else 0)
+        elif addr == 0x4001b4f0:
+            st['pool_used'] += 1
+        elif addr == 0x20c88:
+            put(uc.reg_read(UC_ARM_REG_R1), 0x580000)
+        elif addr == 0x4001b400:
+            st['dma_started'] = True
+            st['dma_next_retire_us'] = now_us + 23220
+        elif addr == fn_decode:
+            st['decode_ready_us'] = now_us + 3000
+        elif addr == 0x4001b5b4:
+            if st['seek_requested'] and not st['seek_done']:
+                st['seek_done'] = True
+                st['pre_seek_frames'] = read(sym['g_xf2_prod_diag'])
+                cpu.mem_write(engine + 0x1314, bytes([5]))  # seek msg 5
+                put(engine + 0x131c, 15000)                 # seek to ~15.0 s
+                put(codec + 0x2cd4, (15000 * 44100) // (1000 * 1024))
+                put(engine + 0x1310, 1)
+                uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0xf74:
+            st['yield_reason'] = 'rebt'
+            uc.emu_stop()
+
+    hooks = [cpu.hook_add(UC_HOOK_CODE, h37, begin=a, end=a)
+             for a in (0x642b8, xf2_cancel_addr, ev_sig, ev_wait, 0x4001b410,
+                       0x4001da50, 0x4001b4f0, 0x20c88, 0x4001b400, fn_decode, 0x4001b5b4, 0xf74)]
+    try:
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
+            cpu.reg_write(reg, val)
+        prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe80000),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R4, queue)]:
+            cpu.reg_write(reg, val)
+        work_ctx, work_pc = cpu.context_save(), 0x151324
+
+        def pc_thumb():
+            pc = cpu.reg_read(UC_ARM_REG_PC)
+            return pc | 1 if (cpu.reg_read(UC_ARM_REG_CPSR) & 0x20) else pc
+
+        gxf2 = sym['g_xf2_uc']
+        sim_start = now_us
+        last_irq_us = now_us
+        while now_us - sim_start < 4_500_000:
+            put(timer, now_us)
+            if st['decode_ready_us'] is not None and now_us >= st['decode_ready_us']:
+                st['decode_ready_us'] = None
+                st['in_cop'] = True
+                call(0x110778, stop, obj, 2)
+                st['in_cop'] = False
+            if st['dma_started'] and now_us >= st['dma_next_retire_us']:
+                if st['pool_used'] > 0:
+                    st['pool_used'] -= 1
+                st['dma_next_retire_us'] += 23220
+            # Trigger seek to 15.0 s at ~2.2 s (matches run5l pos 2158 ms)
+            if not st['seek_requested'] and now_us - sim_start >= 2_200_000:
+                st['seek_requested'] = True
+                put(engine + 0x1310, 0)
+            if not st['worker_sleeping']:
+                cpu.context_restore(work_ctx)
+                st['yield_reason'] = None
+                cpu.emu_start(work_pc, stop, count=200000)
+                work_pc = cpu.reg_read(UC_ARM_REG_LR) if st['yield_reason'] in ('yield', 'wait') else pc_thumb()
+                work_ctx = cpu.context_save()
+                assert st['yield_reason'] != 'rebt', f'unexpected worker REBT cause={read(0x4001ff34)&0xff}'
+            cpu.context_restore(prod_ctx)
+            st['yield_reason'] = None
+            cpu.emu_start(prod_pc, stop, count=200000)
+            prod_pc = cpu.reg_read(UC_ARM_REG_LR) if st['yield_reason'] == 'yield' else pc_thumb()
+            prod_ctx = cpu.context_save()
+            assert st['yield_reason'] != 'rebt', f'unexpected producer REBT cause={read(0x4001ff34)&0xff}'
+
+            wr = read(gxf2 + 0xc0)
+            rd = read(gxf2 + 0xe0)
+            if ((wr - rd) & 0xffffffff) > 0:
+                a_off = gxf2 + (rd & 1) * 0x60
+                used = read(a_off + 0x08) - read(a_off + 0x40)
+                if not st['seek_done']:
+                    if used > st['pre_seek_max_used']:
+                        st['pre_seek_max_used'] = used
+                else:
+                    if used > st['post_seek_max_used']:
+                        st['post_seek_max_used'] = used
+
+            now_us += 1000
+            if now_us - last_irq_us >= 50000:
+                last_irq_us = now_us
+                put(timer, now_us)
+                put(sym['g_xf2_ui_at'], now_us)
+                st['yield_reason'] = None
+                for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+                    cpu.reg_write(reg, val)
+                cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+                assert st['yield_reason'] != 'rebt', f'unexpected IRQ REBT cause={read(0x4001ff34)&0xff}'
+    finally:
+        for hh in hooks:
+            cpu.hook_del(hh)
+
+    total_frames = read(sym['g_xf2_prod_diag'])
+    assert st['seek_done'], 'native seek to 15.0 s did not run'
+    assert st['crumb_seen_in_cancel'], '0x1B XF_SEEK crumb was not pre-written before xf2_cancel'
+    assert read(0x4001ff34) == 0, f'0x1B XF_SEEK crumb not cleared after seek: {hex(read(0x4001ff34))}'
+    assert st['non_cop_flushes'] <= 10, f'expected <=10 lifecycle-only CPU flushes, got {st["non_cop_flushes"]}'
+    assert st['pre_seek_frames'] >= 200, f'expected >=2x real-time decode in 2.2 s (>=200 frames), got {st["pre_seek_frames"]}'
+    assert st['pre_seek_max_used'] >= 150000, f'expected arena to fill ahead toward runway, got {st["pre_seek_max_used"]}'
+    assert st['post_seek_max_used'] >= 150000, f'expected post-seek arena to fill ahead, got {st["post_seek_max_used"]}'
+    print(f'PASS REPO-037: native seek @ 2.2 s -> 15 s + 0x1A/0x1B retention + 0x1B crumb + headroom '
+          f'(pre_frames={st["pre_seek_frames"]}, total_frames={total_frames}, '
+          f'non_cop_flushes={st["non_cop_flushes"]}, used_max={st["pre_seek_max_used"]}/{st["post_seek_max_used"]})')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -2331,3 +2631,4 @@ if not baseline:
     diag_snapshot_readonly()
     accounting_real_song_start_seek_and_guard()
     stock_owned_and_ownership_tests()
+    native_seek_and_headroom_check()
