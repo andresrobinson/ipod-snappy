@@ -146,7 +146,7 @@ static inline XF_AUDIO_THUMB uint32_t xf_audio_used(const xf_audio *s) {
     if(active>1u)u+=s->sources[(s->reader+1u)&1u].published;
     return u;
 }
-static inline void xf_audio_init(xf_audio *s, uint32_t epoch) {
+static inline XF_AUDIO_THUMB void xf_audio_init(xf_audio *s, uint32_t epoch) {
     /* Atomic generation switch: publish an odd generation tagged with epoch
      * before zeroing, preserve gen across the zero pass, then publish even. */
     volatile uint32_t *gp = (volatile uint32_t *)&s->gen;
@@ -168,7 +168,7 @@ static inline uint32_t xf_audio_index(uint32_t base, uint32_t position) {
     return (uint32_t)(((uint64_t)base+position)%XF_AUDIO_CAP);
 }
 /* A begins at source coordinate zero; seek starts a new epoch with a new end. */
-static inline int xf_audio_begin(xf_audio *s, uint32_t end, uint32_t rate,
+static inline XF_AUDIO_THUMB int xf_audio_begin(xf_audio *s, uint32_t end, uint32_t rate,
                                 uint16_t gain, int eligible, int successor) {
     if (s->cancelled || s->writer-s->reader>=2u || !end || !xf_rate_valid(rate) || gain>32768u) return 0;
     volatile uint32_t *gp = (volatile uint32_t *)&s->gen;
@@ -221,7 +221,7 @@ static inline XF_AUDIO_THUMB int16_t xf_audio_pcm(const uint8_t *p,uint32_t bits
     }
     return (int16_t)v;
 }
-static inline int xf_audio_publish_format(xf_audio *s, int16_t *arena,
+static inline XF_AUDIO_THUMB int xf_audio_publish_format(xf_audio *s, int16_t *arena,
                                   const void *input, uint32_t frames,uint32_t channels,uint32_t bits) {
     assert(channels==1u || channels==2u);
     assert(bits==8u || bits==16u || bits==24u || bits==32u);

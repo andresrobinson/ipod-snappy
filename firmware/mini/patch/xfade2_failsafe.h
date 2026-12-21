@@ -83,7 +83,7 @@ static int xf2_fs_hooks_armed(void) {
     return g_xf2_host_state == XF2_HOST_ARMED;
 }
 
-static void xf2_host_poll_ui_ready(void) {
+static void __attribute__((target("thumb"),noinline)) xf2_host_poll_ui_ready(void) {
 #ifdef PATCH_XFADE2_FAILSAFE
     xf2_count(&g_xf2_polls);
     if (g_xf2_ui_menu_up != 0u) {
@@ -123,7 +123,7 @@ static void __attribute__((noinline)) xf2_host_irq_restore(uint32_t irq) {
 
 #include "xfade2_watch.h"
 
-static void xf2_host_mark_failed(void) {
+static void __attribute__((target("thumb"),noinline)) xf2_host_mark_failed(void) {
     uint32_t irq = xf2_host_irq_save();
     if (g_xf2_host_state == XF2_HOST_PENDING) {
         g_xf2_host_state = XF2_HOST_FAILED;
@@ -133,7 +133,7 @@ static void xf2_host_mark_failed(void) {
 
 /* Called with IRQs masked. Reject a busy request instead of leaving it
  * pending for a later, unrelated return to idle. */
-static int xf2_host_can_arm(void) {
+static int __attribute__((target("thumb"),noinline)) xf2_host_can_arm(void) {
     if (g_xf2_host_state != XF2_HOST_PENDING || !g_xf2_ui_menu_up)
         return 0;
     if (xf2_host_playback_active())
@@ -206,6 +206,13 @@ static void xf2_host_scsi_arm(void) {
 
 static void xf2_host_scsi_disarm(void) {
     uint32_t irq = xf2_host_irq_save();
+    /* In native mode with a dead producer (cannot reach goto handback),
+     * never silently disarm into a frozen player: REBT with XF_DETACH (0x11). */
+    extern uint32_t g_xf2_stock_track;
+    if (g_xf2_active && !g_xf2_stock_track && g_xf2_producing && !g_xf2_stock_loop &&
+        g_xf2_decode_at && (PP5020_USEC_TIMER - g_xf2_decode_at >= 500000u)) {
+        xf2_trip(XF_DETACH);
+    }
     /* Always apply host disarm immediately, even while stalled.
      * Reclaim session/COP gates, stop supervision (no reboot), and
      * hand playback back to stock. */

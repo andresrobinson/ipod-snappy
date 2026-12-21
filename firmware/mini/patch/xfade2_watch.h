@@ -92,13 +92,15 @@ static uint8_t g_xf2_adv_n;
  * Reset even on same-engine track/seek restarts between IRQ samples. */
 static volatile uint8_t *volatile g_audio_engine;
 static volatile uint32_t g_audio_since;
+static uint32_t g_audio_ur_base, g_audio_ur_since;
 static void __attribute__((target("thumb"))) xf2_audio_watch(uint32_t now);
 static void __attribute__((target("thumb"),noinline)) xf2_check_account(uint32_t site);
 
-static void xf2_watch_stop(void) {
+static void __attribute__((target("thumb"),noinline)) xf2_watch_stop(void) {
     XF2_WATCH_LIVE=0;
     g_audio_engine=0;
     g_audio_since=0;
+    g_audio_ur_since=0;
     g_xf2_acct_fail_pending=0;
     g_xf2_adv_n=0;
     g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
@@ -239,7 +241,7 @@ __attribute__((naked)) void hook_xf2_cop_resume(void) {
         "ldr r1,=xf2_cop_watch+0x10000000\nstr r0,[r1]\nldr pc,=0x10b1b0\n.ltorg\n");
 }
 
-static uint32_t __attribute__((noinline)) xf2_endpoint(volatile uint32_t *reg,unsigned cause) {
+static uint32_t __attribute__((target("thumb"),noinline)) xf2_endpoint(volatile uint32_t *reg,unsigned cause) {
     unsigned left=32;
     while(*reg) {
         if(XF2_WATCH_LIVE && !--left) {

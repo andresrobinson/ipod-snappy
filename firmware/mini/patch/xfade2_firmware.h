@@ -154,9 +154,9 @@ uint32_t g_xf2_active;
 
 /* 151468 -> 120534 advances the same sample count as F7 53. A task
  * heartbeat, timer interrupt or empty DMA refill is not PCM progress.
- * While native, watch audio-out progress (DMA retire count XF2_DMA_DIAG[0]),
- * not UI pos (+0x2e08), and do not suppress on scrub overlay so repeated
- * scrubs during a silent stall cannot mask 0x17. */
+ * While native, watch NEW AUDIO committed (XF2_T.dma_commits), NOT the
+ * DMA retire count (which keeps advancing during underrun cycling), and
+ * also trip if underruns rise by >40 in 1.5 s. */
 static void xf2_audio_watch(uint32_t now) {
     static uint32_t position, track;
     volatile uint8_t *e = g_audio_engine ? g_audio_engine :
@@ -165,22 +165,37 @@ static void xf2_audio_watch(uint32_t now) {
     if(!e || !xf2_fs_hooks_armed() || g_xf2_disarming || g_xf2_opening ||
        e[0x2994] || (!native && ((g_host_overlay>>8)&255u)==1u)) {
         g_audio_since=0;
+        g_audio_ur_since=0;
         return;
     }
-    uint32_t samples=native ? XF2_DMA_DIAG[0] : *(volatile uint32_t *)(e+0x2e08);
+    uint32_t samples=native ? XF2_T.dma_commits : *(volatile uint32_t *)(e+0x2e08);
     uint32_t tid=g_dev_ctl.cur_tid ^ (native ? 0x80000000u : 0u);
+    int ur_trip=0;
+    if(native) {
+        uint32_t ur=XF2_COP[4];
+        if(!g_audio_ur_since || now-(g_audio_ur_since & ~1u)>=1500000u) {
+            g_audio_ur_base=ur;
+            g_audio_ur_since=now|1u;
+        } else if((uint32_t)(ur-g_audio_ur_base)>40u) {
+            ur_trip=1;
+        }
+    } else {
+        g_audio_ur_since=0;
+    }
     if(!g_audio_since || samples!=position || tid!=track) {
         position=samples;
         track=tid;
         g_audio_since=now|1u;
-    } else if(now-(g_audio_since & ~1u)>1500000u) {
+    }
+    if(ur_trip || now-(g_audio_since & ~1u)>1500000u) {
         /* An IRQ cannot quiesce a pinned writer or replay the decoder. */
         uint32_t stage = (XF2_PLAY ^ XF2_PLAY_TAG) <= 7u ? (XF2_PLAY ^ XF2_PLAY_TAG) : (XF2_PLAY & 0xffu);
         uint32_t dstart = *(volatile uint32_t *)(e + 0x1940u);
         uint32_t dpaused = *(volatile uint32_t *)(e + 0x28u);
         uint32_t d[XF2_DETAIL_WORDS] = {
             XF2_DETAIL_TAG | XF_AUDIO_STALL,
-            ((uint32_t)(native != 0) & 1u) | (((uint32_t)e[0x2994u] & 0xffu) << 8) | ((stage & 0xffu) << 24),
+            ((uint32_t)(native != 0) & 1u) | (((uint32_t)e[0x2994u] & 0xffu) << 8) |
+                (((uint32_t)(ur_trip != 0) & 1u) << 16) | ((stage & 0xffu) << 24),
             now,
             XF2_DMA_DIAG[0],
             position,
@@ -190,7 +205,8 @@ static void xf2_audio_watch(uint32_t now) {
             ((dstart != 0u) & 1u) | (((dpaused != 0u) & 1u) << 1) |
                 ((g_xf2_busy != 0u) << 2) | ((g_xf2_sleeping != 0u) << 3) |
                 ((g_xf2_polling != 0u) << 4) | ((g_xf2_pool_wait != 0u) << 5) |
-                ((g_xf2_active != 0u) << 6) | ((g_xf2_stock_track != 0u) << 7),
+                ((g_xf2_active != 0u) << 6) | ((g_xf2_stock_track != 0u) << 7) |
+                ((XF2_COP[4] & 0xffffu) << 16),
             *(volatile uint32_t *)(e + 0x2e08u)
         };
         xf2_write_detail(d);
@@ -218,7 +234,7 @@ static uint32_t __attribute__((noinline)) xf2_irq(void) {
     return irq;
 }
 static void __attribute__((noinline)) xf2_restore(uint32_t irq) {__asm__ volatile("msr cpsr_c,%0"::"r"(irq):"memory");}
-static int xf2_on(void) {
+static int __attribute__((target("thumb"),noinline)) xf2_on(void) {
     if (!xf2_fs_hooks_armed()) {
         return 0;
     }
@@ -403,7 +419,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_gain_copy(uint8_t *dst
     if(gain==32768u){fast_memcpy(dst,src,bytes);return;}
     if(!xf_sc_packed(dst,src,bytes,bits,(uint16_t)gain)) {fast_memcpy(dst,src,bytes);XF2_T.fallback++;}
 }
-static void xf2_mark_buffer(uint8_t *pcm) {
+static void __attribute__((target("thumb"),noinline)) xf2_mark_buffer(uint8_t *pcm) {
     uint32_t irq=xf2_irq();xf_audio_mark(&g_xf2_gained,(uintptr_t)pcm);xf2_restore(irq);
 }
 static void __attribute__((target("thumb"),noinline)) xf2_clear_gained_marks(void) {
@@ -531,7 +547,7 @@ static uint32_t __attribute__((target("thumb"),noinline)) xf2_pool_ready(uint8_t
         if(*(volatile uint8_t *)(slots+16u*i+8u)==9u)pready++;
     return pready;
 }
-static inline int xf2_block_ready(void) {
+static int __attribute__((target("thumb"),noinline)) xf2_block_ready(void) {
     uint32_t avail=xf_audio_available(&XF2_A,XF_AUDIO_BLOCK);
     if(avail>=XF_AUDIO_BLOCK)return 1;
     if(!avail)return 0;
@@ -841,6 +857,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_poll(uint8_t *engine,ui
     }
     /* Exclude new reservations through the stock stop/flush callback. */
     g_xf2_polling=1;
+    xf2_cache_flush();
     xf2_quiesce();
     if(!xf2_fs_hooks_armed())return 1;
     uint8_t saved=engine[0x1314u];engine[0x1314u]=0xff;
@@ -990,7 +1007,8 @@ start_source:
         if(!flight && (engine[0x2994]==1 || engine[0x2994]==2))decode_spins=0;
         if(!xf2_fs_hooks_armed() && !flight)goto handback;
         int eof=codec_is_eof(codec)!=0;
-        if(!flight && (engine[0x2994u]==1u || engine[0x2994u]==2u))goto poll_commands;
+        if(!flight && (engine[0x2994u]==1u || engine[0x2994u]==2u ||
+                       *(volatile uint32_t *)(engine+0x1310u)==0u))goto poll_commands;
         if(!flight && !eof && wr-rd<7u && (decoded>=end || xf_audio_room(&XF2_A)>0u)) {
             uint8_t *out=scratch_slot(wr&7u);
             if(codec_decode_frame(codec,out,1000u)){flight=1;XF2_PD.flight=1;did_work=1;}

@@ -4447,7 +4447,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
     det17 = arm_mod.decode_fault_detail(tuple(read(reply17 + 48 + 4 * i) for i in range(10)))
     assert det17 is not None and det17['cause'] == 0x17
     assert det17['native'] == 1 and det17['stage'] == 7
-    assert det17['retire_count'] == 690 and det17['stalled_position'] == 690
+    assert det17['retire_count'] == 690 and det17['stalled_position'] == det17['dma_commits']
     assert det17['last_retire_us'] == 100_000_000 - 50000
     assert det17['ui_pos'] == 777777 and det17['dma_started'] == 1
     cpu.mem_write(cmd, bytes(12) + b'\xf7BCLRF' + bytes(16))
@@ -5262,6 +5262,451 @@ def repo049_per_insn_seek_invariant_and_debounce():
           f'underruns={st["underruns"]}) + supervise_irq stage 3/4 skip + 0x1A debounce')
 
 
+def repo051_scrub_168s_audio_watch_and_dead_dsar():
+    """REPO-051:
+    (a) Real-song 0x233a72d0 replay: native play + 1.1 s scrubs up to ~168 s
+        (24 s before end, xf_a_eligible=1) with pending UI seek serviced BEFORE
+        codec_decode_frame so a blocked stock queue cannot wedge the producer;
+    (b) 0x17 while native trips on NO NEW AUDIO (dma_commits frozen even while
+        dma_retire_count climbs) AND on underrun bursts (>40 in 1.5 s), with
+        10-word detail crumbs and no false trip while paused;
+    (c) DSAR in native case with dead producer REBTs with XF_DETACH (0x11)
+        instead of silently disarming into a frozen player."""
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'mini'))
+    import mini_xf2_arm as arm_mod
+
+    # --- Part A: Real song 0x233a72d0 native play + 1.1 s scrubs up to ~168 s ---
+    put(0x70000000, 0x32 << 16)
+    reload_os(0)
+    engine, queue, pool, slots_arr = 0x520000, 0x530000, 0x538000, 0x539000
+    codec = 0x540000
+    cpu.mem_write(engine, bytes(0xa000))
+    cpu.mem_write(queue, bytes(0x2100))
+    cpu.mem_write(pool, bytes(0x100))
+    cpu.mem_write(slots_arr, bytes(32 * 16))
+    cpu.mem_write(codec, bytes(0x3000))
+    put(0x144b194c, 4096)
+
+    put(engine + 0x2e40, 44100)
+    cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+    put(engine + 0x2e80, queue)
+    put(engine + 0x90c8, 4096)
+    put(engine + 0x1310, 1)
+    put(queue + 0x18, 1)
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    put(queue + 0x6c, 7)
+    put(pool + 0x1c, 32)
+    put(pool + 0x2c, 8192)
+    put(pool + 0x30, slots_arr)
+    put(sym['g_last_engine'], engine)
+    put(sym['g_audio_engine'], engine)
+    put(sym['g_scratch_buf'], 0x440000)
+    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_enabled'], 1)
+    put(sym['g_xf2_policy'], 1)
+    put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_has_next_track'], 1)
+    put(sym['g_xfade_next_ok'], 1)
+    put(sym['g_xf2_host_state'], 2)
+    put(watch, 1)
+    put(sym['g_xf2_active'], 0)
+    put(sym['g_xf2_stock_track'], 0)
+
+    song_path = Path('local/mini-runs/20261220/song/freeze-song.m4a')
+    total_frames = 8_483_516  # 192.37 s @ 44.1 kHz
+    if song_path.exists():
+        m4a = song_path.read_bytes()
+        stsz = m4a.find(b'stsz')
+        if stsz >= 0:
+            _, sc = struct.unpack('>II', m4a[stsz + 8:stsz + 16])
+            total_frames = min(total_frames, sc * 1024)
+    put(sym['g_mfil_cache'], 42)
+    put(sym['g_mfil_cache'] + 4, 0)
+    put(sym['g_mfil_cache'] + 8, total_frames)
+    put(sym['g_mfil_cache'] + 12, 0)
+    cpu.mem_write(engine + 0x1740, b'42\x00')
+
+    aac_vt = 0x2398c
+    put(codec, aac_vt)
+    put(codec + 0x2d14, 0)
+    obj = read(0x1dc98)
+    put(obj + 8, 0)
+    fn_decode = aac_vt + read(aac_vt + 0x0c)
+    fn_ready = aac_vt + read(aac_vt + 0x10)
+    fn_eof = aac_vt + read(aac_vt + 0x14)
+    fn_fbytes = aac_vt + read(aac_vt + 0x20)
+    cpu.mem_write(fn_decode, struct.pack('<I', 0xe12fff1e))
+    cpu.mem_write(fn_ready, struct.pack('<I', 0xe12fff1e))
+    cpu.mem_write(fn_eof, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+    cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+
+    ev_sig, ev_wait = 0x550200, 0x550220
+    ev_vt, ev_obj = 0x550240, 0x550260
+    put(ev_sig, 0xe12fff1e); put(ev_wait, 0xe12fff1e)
+    put(ev_vt, ev_sig - ev_vt); put(ev_obj, ev_vt)
+    box = queue + 0x1f7c
+    put(box, ev_obj)
+    put(box + 0x34, 16)
+    put(queue + 0x1fc0, 1)
+
+    for a in (0x642b8, 0x111f48, 0x14e8b8, 0x1207d4, 0x20c10, 0x133be8,
+              0x1204f8, 0x4001b410, 0x4001da50, 0x4001b4f0, 0x4001b400,
+              0x4001b470, 0x4001b5b4, 0x20c88, 0x15137c, 0x151384, 0x10ca64):
+        put(a, 0xe12fff1e)
+    put(0x111f48, 0xe3a00001); put(0x111f48 + 4, 0xe12fff1e)
+    put(0x20c10, 0xe3a00000); put(0x20c10 + 4, 0xe12fff1e)
+    put(0x4001b5b4, 0xe12fff1e)
+
+    put(0x151328, 0xe3500000); put(0x15132c, 0x1a000001)
+    put(0x151330, 0xeb000000 | (((ev_wait - 0x151338) >> 2) & 0xffffff))
+    put(0x151334, 0xeafffffa)
+    put(0x151338, 0xe1a00004); put(0x15133c, 0xe28d1004)
+    put(0x15134c, 0xe594005c); put(0x151350, 0xe2841088)
+    put(0x151354, 0xe59420dc); put(0x151358, 0xe3a03a01)
+    put(0x151364, 0xe594005c); put(0x151368, 0xe3a01a01)
+    put(0x151370, 0xe1a00004)
+    put(0x151374, 0xeb000000 | (((sym['hook_xf2_done'] - 0x15137c) >> 2) & 0xffffff))
+    put(0x151378, 0xeaffffe9)
+    cpu.ctl_flush_tb()
+
+    t0 = 80_000_000
+    put(timer, t0)
+    put(sym['g_xf2_tick'], t0)
+    put(sym['g_xf2_ui_at'], t0)
+    put(sym['g_xf2_worker_at'], t0)
+    put(sym['g_xf2_decode_at'], t0)
+    put(cop_watch, 0)
+    put(pub_since, 0)
+    put(0x4001ff34, 0)
+
+    # Scrub schedule matching run5s: 1.1 s intervals up to ~168 s (24 s before end, eligible=1)
+    scrub_targets_ms = [14000, 40000, 66000, 92000, 118000, 144000, 161000, 167134, 171500]
+    scrub_times = [t0 + 1_200_000 + i * 1_100_000 for i in range(len(scrub_targets_ms))]
+    st = {
+        'now': t0, 'in_flight': 0, 'cop_ready_at': 0, 'pool_ready': 0,
+        'next_retire': 0, 'next_sup': t0 + 50_000, 'scrub_idx': 0,
+        'pending_seek': False, 'restarts': 0, 'underruns': 0,
+        'decode_called_with_pending_seek': 0, 'rebt': 0, 'done': False,
+        'wait_restart': False,
+    }
+    dma_diag = sym['g_xf2_dma_diag'] | 0x10000000
+    cop = sym['g_xf2_cop'] | 0x10000000
+    telem = sym['g_xf2_telem'] | 0x10000000
+
+    def sync_pool():
+        for i in range(32):
+            cpu.mem_write(slots_arr + i * 16 + 8, bytes([9 if i < st['pool_ready'] else 0]))
+
+    def h51(uc, addr, size, user):
+        if addr == 0xf74:
+            st['rebt'] = read(0x4001ff34) & 0xff
+            uc.emu_stop()
+        elif addr == fn_decode:
+            if st['pending_seek'] and read(engine + 0x1310) == 0:
+                st['decode_called_with_pending_seek'] += 1
+            st['in_flight'] = 1
+            st['cop_ready_at'] = st['now'] + 3500
+            put(codec + 0x2cd4, read(codec + 0x2cd4) + 1)
+            uc.reg_write(UC_ARM_REG_R0, 1)
+        elif addr == fn_ready:
+            rdy = 1 if (st['in_flight'] and st['now'] >= st['cop_ready_at']) else 0
+            if rdy:
+                st['in_flight'] = 0
+            uc.reg_write(UC_ARM_REG_R0, rdy)
+        elif addr == 0x4001b410:  # IRAM_YIELD
+            st['now'] += 2500
+            put(timer, st['now'])
+            put(sym['g_xf2_ui_at'], st['now'])
+            if read(engine + 0x1940) and st['next_retire'] and st['now'] >= st['next_retire']:
+                st['next_retire'] += 23220
+                put(dma_diag, read(dma_diag) + 1)
+                put(dma_diag + 4, st['now'])
+                if st['pool_ready'] > 0:
+                    st['pool_ready'] -= 1
+                    sync_pool()
+                else:
+                    st['underruns'] += 1
+                    put(cop + 16, st['underruns'])
+            if st['scrub_idx'] < len(scrub_times) and st['now'] >= scrub_times[st['scrub_idx']]:
+                ms = scrub_targets_ms[st['scrub_idx']]
+                st['scrub_idx'] += 1
+                put(engine + 0x131c, ms)
+                cpu.mem_write(engine + 0x1314, b'\x05')
+                put(engine + 0x1310, 0)
+                st['pending_seek'] = True
+            if st['now'] >= scrub_times[-1] + 900_000:
+                st['done'] = True
+                put(engine + 0x1310, 0)
+                cpu.mem_write(engine + 0x1314, b'\x03')
+        elif addr == 0x4001b5b4:  # IRAM_POLL_MSG
+            put(engine + 0x1310, 1)
+            if st['done']:
+                cpu.mem_write(engine + 0x1314, b'\x03')
+                uc.reg_write(UC_ARM_REG_R0, 1)
+            elif st['pending_seek']:
+                st['pending_seek'] = False
+                st['wait_restart'] = True
+                ms = read(engine + 0x131c)
+                put(codec + 0x2cd4, (ms * 44100) // 1024000)
+                put(engine + 0x2e08, (ms * 44100) // 1000)
+                cpu.mem_write(engine + 0x1314, b'\x05')
+                uc.reg_write(UC_ARM_REG_R0, 0)
+            else:
+                uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x14e8b8:  # STOCK_PCMQ_FLUSH
+            st['pool_ready'] = 0
+            sync_pool()
+            st['next_retire'] = 0
+        elif addr == 0x1207d4:
+            put(engine + 0x1954, 0)
+        elif addr == 0x4001b400:  # IRAM_PCMQ_START
+            st['next_retire'] = st['now'] + 23220
+            if st['wait_restart']:
+                st['wait_restart'] = False
+                st['restarts'] += 1
+        elif addr == 0x4001da50:  # IRAM_PCMQ_ACQUIRE
+            if st['pool_ready'] < 32:
+                put(uc.reg_read(UC_ARM_REG_R1), 0x560000)
+            else:
+                put(uc.reg_read(UC_ARM_REG_R1), 0)
+        elif addr == 0x4001b4f0:  # IRAM_PCMQ_COMMIT
+            st['pool_ready'] += 1
+            sync_pool()
+        elif addr == 0x20c88:
+            put(uc.reg_read(UC_ARM_REG_R1), 0x560000)
+        elif addr == ev_sig:
+            put(queue + 0x1fc0, 0)
+        elif addr == ev_wait:
+            put(queue + 0x1fc0, 1)
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+            uc.emu_stop()
+        elif addr == 0x1204f8:
+            put(engine + 0x2e08, read(engine + 0x2e08) + uc.reg_read(UC_ARM_REG_R1))
+
+    from unicorn.arm_const import (
+        UC_ARM_REG_R3, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+        UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12,
+    )
+    ALL_REGS = (
+        UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+        UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+        UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
+        UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR,
+    )
+    hook_addrs = [
+        0xf74, fn_decode, fn_ready, 0x4001b410, 0x4001b5b4, 0x14e8b8,
+        0x1207d4, 0x4001b400, 0x4001da50, 0x4001b4f0, 0x20c88, ev_sig,
+        ev_wait, 0x1204f8,
+    ]
+    hooks = [cpu.hook_add(UC_HOOK_CODE, h51, begin=a, end=a) for a in hook_addrs]
+    try:
+        prod_regs = {r: 0 for r in ALL_REGS}
+        prod_regs[UC_ARM_REG_CPSR] = 0x13
+        prod_regs[UC_ARM_REG_SP] = 0xf00000
+        prod_regs[UC_ARM_REG_LR] = stop
+        prod_regs[UC_ARM_REG_R0] = engine
+        prod_regs[UC_ARM_REG_R1] = codec
+        prod_regs[UC_ARM_REG_PC] = sym['hook_decode_loop']
+
+        wrk_regs = {r: 0 for r in ALL_REGS}
+        wrk_regs[UC_ARM_REG_CPSR] = 0x13
+        wrk_regs[UC_ARM_REG_SP] = 0xec0000
+        wrk_regs[UC_ARM_REG_R4] = queue
+        wrk_regs[UC_ARM_REG_PC] = 0x151324
+
+        def run_ctx(regs, budget):
+            for r, v in regs.items():
+                if r != UC_ARM_REG_PC:
+                    cpu.reg_write(r, v)
+            pc = regs[UC_ARM_REG_PC] | (1 if (regs[UC_ARM_REG_CPSR] & 0x20) else 0)
+            cpu.emu_start(pc, stop, count=budget)
+            for r in regs:
+                regs[r] = cpu.reg_read(r)
+
+        for _ in range(8000):
+            run_ctx(prod_regs, 60000)
+            if st['rebt'] or prod_regs[UC_ARM_REG_PC] == stop:
+                break
+            if read(sym['g_xf2_active']) and read(queue + 0x1fc0) == 0:
+                run_ctx(wrk_regs, 60000)
+                if st['rebt']:
+                    break
+            if st['now'] >= st['next_sup']:
+                st['next_sup'] = st['now'] + 50_000
+                cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
+                cpu.reg_write(UC_ARM_REG_SP, 0xe80000)
+                cpu.reg_write(UC_ARM_REG_LR, stop)
+                cpu.emu_start(sym['xf2_supervise'] | 1, stop, count=40000)
+                if st['rebt']:
+                    break
+    finally:
+        for h in hooks:
+            cpu.hook_del(h)
+
+    assert not st['rebt'], f'REPO-051 Part A unexpected REBT cause={st["rebt"]}'
+    assert st['restarts'] == len(scrub_targets_ms), (
+        f'REPO-051 Part A expected {len(scrub_targets_ms)} restarts, got {st["restarts"]}')
+    assert st['underruns'] == 0, f'REPO-051 Part A underruns={st["underruns"]}'
+    assert st['decode_called_with_pending_seek'] == 0, (
+        f'REPO-051 Part A called codec_decode_frame {st["decode_called_with_pending_seek"]}x while UI seek was pending!')
+
+    # --- Part B: 0x17 while native trips on NO NEW AUDIO (dma_commits frozen, retires rising) ---
+    reload_os(0)
+    for addr in (0x112544, 0x114d3c, 0x11a280, 0xe44fc, 0xe5734, 0xf5078,
+                 0xf4668, 0x9a908, 0x7727c, 0x14ddc0):
+        put(addr, 0xe12fff1e)
+    cpu.ctl_flush_tb()
+    t1 = 80_250_000
+    put(timer, t1 - 50000)
+    put(0x60004000, 1); put(0x60004020, 1); put(0x60005000, 0x80000000)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    cpu.mem_write(engine, bytes(0x3000))
+    put(engine + 0x2e40, 44100)
+    put(engine + 0x2e08, 7437188)
+    put(engine + 0x1940, 1)
+    put(sym['g_audio_engine'], engine)
+    put(sym['g_xf2_active'], 1)
+    put(sym['g_xf2_stock_track'], 0)
+    put(sym['g_xf2_opening'], 0)
+    put(sym['g_audio_since'], 0)
+    put(telem + 56, 794)     # XF2_T.dma_commits frozen at 794
+    put(dma_diag, 738)       # XF2_DMA_DIAG[0] retire count keeps rising!
+    put(cop + 16, 5)         # XF2_COP[4] underruns constant (isolate no-new-audio)
+    put(0x1038efe4, 0x58465006)
+    rebt_b = [0]
+    def on_rebt51(uc, addr, size, user):
+        rebt_b[0] = read(0x4001ff34) & 0xff
+        uc.emu_stop()
+    hb = cpu.hook_add(UC_HOOK_CODE, on_rebt51, begin=0xf74, end=0xf74)
+    try:
+        for i in range(45):  # 2.25 s
+            now = t1 + i * 50000
+            put(timer, now)
+            put(sym['g_xf2_ui_at'], now)
+            put(sym['g_xf2_worker_at'], now)
+            put(sym['g_xf2_decode_at'], now)
+            put(dma_diag, 738 + i * 2)  # retires keep climbing!
+            put(dma_diag + 4, now)
+            for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+                cpu.reg_write(reg, val)
+            cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+            if rebt_b[0]:
+                break
+    finally:
+        cpu.hook_del(hb)
+    assert rebt_b[0] == 0x17, (
+        f'REPO-051 Part B expected 0x17 on frozen dma_commits with rising retires, got {rebt_b[0]:#x}')
+    stall_b_ms = (now - t1) // 1000
+    assert 1450 <= stall_b_ms <= 1750, f'REPO-051 Part B expected ~1.55 s, got {stall_b_ms} ms'
+    reload_os(0x17)
+    reply = cpu.reg_read(UC_ARM_REG_R1) & 0xfffffff
+    det_b = arm_mod.decode_fault_detail(tuple(read(reply + 48 + 4 * i) for i in range(10)))
+    assert det_b is not None and det_b['cause'] == 0x17 and det_b['native'] == 1 and det_b['dma_commits'] == 794
+
+    # --- Part C: 0x17 while native trips on underrun burst (>40 in 1.5 s), and NOT while paused ---
+    reload_os(0)
+    for addr in (0x112544, 0x114d3c, 0x11a280, 0xe44fc, 0xe5734, 0xf5078,
+                 0xf4668, 0x9a908, 0x7727c, 0x14ddc0):
+        put(addr, 0xe12fff1e)
+    cpu.ctl_flush_tb()
+    put(timer, t1 - 50000)
+    put(0x60004000, 1); put(0x60004020, 1); put(0x60005000, 0x80000000)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    cpu.mem_write(engine, bytes(0x3000))
+    put(engine + 0x2e40, 44100)
+    put(engine + 0x1940, 1)
+    put(sym['g_audio_engine'], engine)
+    put(sym['g_xf2_active'], 1)
+    put(sym['g_xf2_stock_track'], 0)
+    put(sym['g_audio_since'], 0)
+    put(telem + 56, 794)
+    put(cop + 16, 5)
+    # Paused (e[0x2994]=1) must NOT trip even with frozen commits and rising underruns
+    cpu.mem_write(engine + 0x2994, b'\x01')
+    rebt_c = [0]
+    def on_rebt51c(uc, addr, size, user):
+        rebt_c[0] = read(0x4001ff34) & 0xff
+        uc.emu_stop()
+    hc = cpu.hook_add(UC_HOOK_CODE, on_rebt51c, begin=0xf74, end=0xf74)
+    try:
+        for i in range(40):
+            now = t1 + i * 50000
+            put(timer, now)
+            put(sym['g_xf2_ui_at'], now)
+            put(sym['g_xf2_worker_at'], now)
+            put(sym['g_xf2_decode_at'], now)
+            for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+                cpu.reg_write(reg, val)
+            cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+            assert not rebt_c[0], '0x17 must not trip while paused'
+        # Resume playing: commits advance, but underruns climb +4 per 50 ms (>40 in ~0.55 s)
+        cpu.mem_write(engine + 0x2994, b'\x00')
+        t2 = t1 + 40 * 50000
+        for i in range(30):
+            now = t2 + i * 50000
+            put(timer, now)
+            put(sym['g_xf2_ui_at'], now)
+            put(sym['g_xf2_worker_at'], now)
+            put(sym['g_xf2_decode_at'], now)
+            put(telem + 56, 794 + i)     # commits advancing!
+            put(cop + 16, 5 + i * 4)     # underruns bursting!
+            for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+                cpu.reg_write(reg, val)
+            cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+            if rebt_c[0]:
+                break
+    finally:
+        cpu.hook_del(hc)
+    assert rebt_c[0] == 0x17, (
+        f'REPO-051 Part C expected 0x17 on underrun burst (>40 in 1.5 s), got {rebt_c[0]:#x}')
+    reload_os(0x17)
+
+    # --- Part D: DSAR in native case with dead producer MUST REBT with XF_DETACH (0x11) ---
+    reload_os(0)
+    for addr in (0x112544, 0x114d3c, 0x11a280, 0xe44fc, 0xe5734, 0xf5078,
+                 0xf4668, 0x9a908, 0x7727c, 0x14ddc0):
+        put(addr, 0xe12fff1e)
+    cpu.ctl_flush_tb()
+    put(timer, t1 - 50000)
+    put(0x60004000, 1); put(0x60004020, 1); put(0x60005000, 0x80000000)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    cpu.mem_write(engine, bytes(0x3000))
+    put(sym['g_audio_engine'], engine)
+    put(sym['g_xf2_active'], 1)
+    put(sym['g_xf2_stock_track'], 0)
+    cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+    put(sym['g_xf2_decode_at'], t1)           # producer frozen at t1
+    put(sym['g_xf2_worker_at'], t1)           # worker frozen at t1
+    put(timer, t1 + 1_860_000)                # 1.86 s later (exact run5s DSAR state)
+    cpu.mem_write(cmd, bytes(12) + b'\xf7BDSAR' + bytes(16))
+    rebt_d = [0]
+    def on_rebt51d(uc, addr, size, user):
+        rebt_d[0] = read(0x4001ff34) & 0xff
+        uc.emu_stop()
+    hd = cpu.hook_add(UC_HOOK_CODE, on_rebt51d, begin=0xf74, end=0xf74)
+    try:
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, 0), (UC_ARM_REG_R1, cmd)]:
+            cpu.reg_write(reg, val)
+        cpu.emu_start(0xa7984, 0xa7988, count=200000)
+    finally:
+        cpu.hook_del(hd)
+    assert rebt_d[0] == 0x11, (
+        f'REPO-051 Part D expected XF_DETACH (0x11) REBT on DSAR with dead native producer, got {rebt_d[0]:#x}')
+    reload_os(0x11)
+
+    print(f'PASS REPO-051: 168 s scrub replay (restarts={st["restarts"]}, underruns=0, '
+          f'pending_seek_preempt=0) + 0x17 no-new-audio ({stall_b_ms}ms) & underrun-burst + dead-producer DSAR REBT (0x11)')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -5282,3 +5727,4 @@ if not baseline:
     repo045_post_seek_restart_and_audio_watch()
     repo047_detail_crumb_crossfade_seek_and_headroom()
     repo049_per_insn_seek_invariant_and_debounce()
+    repo051_scrub_168s_audio_watch_and_dead_dsar()
