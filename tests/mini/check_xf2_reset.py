@@ -6974,6 +6974,8 @@ def repo057_usb_priority_and_wait_loop_check():
         """Run one TPCMQUEUE (prio 6) iteration. Returns True if worker blocked on OS_TaskSleep/mailbox."""
         if st['rebt']:
             return True
+        if st['worker_sleeping'] and st['worker_woken']:
+            put(q + 0x1fc0, 1)  # the stock receive that woke it took the message
         st['cur_task_prio'] = PRIO_TPCMQUEUE
         st['worker_yield_sleep'] = False
         cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
@@ -7015,6 +7017,8 @@ def repo057_usb_priority_and_wait_loop_check():
             if st['rebt']:
                 return True
         ok = cpu.reg_read(UC_ARM_REG_R0)
+        if ok == 2:
+            return False  # napped with nothing reserved: probe again
         if not ok:
             st['worker_sleeping'] = True
             st['worker_woken'] = False
@@ -7285,11 +7289,14 @@ def repo057_usb_priority_and_wait_loop_check():
 
 
 def worker_poll_without_wake():
-    """The worker needs no wake from the producer.
+    """With nobody left to wake it, the worker naps instead of blocking.
 
-    1. A worker with nothing to play sleeps ticks (never the stock mailbox) and
+    1. Between tracks, or after the last frame, it sleeps 10 ms at a time and
        returns ready once data is published, with no signal sent.
     2. A real mailbox message, disarm or session end still returns to stock.
+    3. While a song decodes it never naps: bcf1d9d3 did, 850 times a second,
+       and the device froze in a seek.
+    4. A full output queue after the last frame naps with nothing reserved.
     REPO-051 and REPO-053 check that a native track closes its codec once.
     """
     from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R4
@@ -7316,13 +7323,14 @@ def worker_poll_without_wake():
         if addr == 0x9155c:
             state['ticks'] += 1
             assert read(sync + 32) == 2, 'poll sleep not marked'
+            assert uc.reg_read(UC_ARM_REG_R1) == 10, 'OS_TaskSleep takes milliseconds'
             if state['ticks'] == 5:
                 state['after']()
             assert state['ticks'] < 50, 'worker never returned'
         elif addr == 0x111f48:
             state['signals'] += 1
 
-    saved = {a: bytes(cpu.mem_read(a, 4)) for a in (0x9155c, 0x111f48, 0x642b8)}
+    saved = {a: bytes(cpu.mem_read(a, 4)) for a in (0x9155c, 0x111f48, 0x642b8, 0x4001da50)}
     for a in saved:
         put(a, 0xe12fff1e)
     hooks = [cpu.hook_add(UC_HOOK_CODE, on, begin=a, end=a) for a in (0x9155c, 0x111f48)]
@@ -7349,6 +7357,32 @@ def worker_poll_without_wake():
         assert run(publish) == 1, 'published audio did not wake the worker'
         assert read(sync) == 1 and read(sync + 32) == 0, 'worker not reserved'
         put(uc_audio + 0x08, 0)
+        # A producer that is still decoding wakes the worker itself.
+        cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+        state.update(ticks=0, signals=0)
+        cpu.mem_write(sync, bytes(224))
+        call(sym['xf2_worker_poll'] | 1, stop, queue)
+        assert cpu.reg_read(UC_ARM_REG_R0) == 0 and state['ticks'] == 0, 'napped during a song'
+        assert read(sync + 32) == 1, 'not marked as blocked on the mailbox'
+        # After its last frame nobody does, even before the producer returns.
+        put(uc_audio + 0x18, 1)
+        for producing in (1, 0):
+            cpu.mem_write(sym['g_xf2_producing'], bytes([producing]))
+            state.update(ticks=0, signals=0)
+            put(sync, 1)  # reserved, but the queue has no free slot
+            put(queue + 0x600, 0xffffffff)
+            put(0x4001da50, 0xe12fff1e)
+            call(sym['xf2_worker_acquire'] | 1, stop, queue, queue + 0x600)
+            assert cpu.reg_read(UC_ARM_REG_R0) == 2 and state['ticks'] == 1, 'full queue did not nap'
+            assert read(sync) == 0, 'slept with a reservation'
+        # A waiting stock message (pause, stop) goes first, even with audio ready.
+        state.update(ticks=0, signals=0)
+        put(sync, 1)
+        put(queue + 0x1fc0, 0)
+        put(sym['g_xf2_worker_at'], read(timer))  # recent progress: no 2 s trip
+        call(sym['xf2_worker_acquire'] | 1, stop, queue, queue + 0x600)
+        assert cpu.reg_read(UC_ARM_REG_R0) == 0 and state['ticks'] == 0, 'message left waiting'
+        put(uc_audio + 0x18, 0)
         assert run(lambda: put(queue + 0x1fc0, 0)) == 0, 'mailbox message ignored'
         assert run(lambda: put(sym['g_xf2_active'], 0)) == 0, 'session end ignored'
         put(sym['g_xf2_active'], 1)
@@ -7358,7 +7392,7 @@ def worker_poll_without_wake():
             cpu.hook_del(h)
         for a, value in saved.items():
             cpu.mem_write(a, value)
-    print('PASS worker polls every tick and plays published audio without a wake; mailbox, session end and disarm return to stock')
+    print('PASS worker naps 10 ms only when nobody can wake it; full queue, mailbox, session end and disarm')
 
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')

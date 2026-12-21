@@ -62,14 +62,16 @@ extern volatile xf2_prod_diag_t g_xf2_prod_diag_uc;
 static void __attribute__((target("thumb"),noinline)) xf2_decode_tag(uint32_t tag) {
     XF2_PD.decode_exit_tag = tag;
 }
-/* Real OSOS 1-tick (10 ms) task sleep on CPU (0x9155c: syscall 20 OS_TaskSleep)
+/* Real OSOS task sleep on CPU (0x9155c: syscall 20 OS_TaskSleep). Its second
+ * argument is MILLISECONDS (stock passes 50, 100, 250, 2000): the device woke
+ * about 1000 times a second with 1. ms == 0 only idles this core. It exists
  * so lower-priority tasks (USBHandler prio 10, USB MSC prio 51, UI prio 51)
  * run instead of being starved by IRAM_YIELD PROC_SLEEP. Keep ARM because
  * 0x9155c returns via pop {pc} without Thumb interworking. On COP (0xaa),
  * fall back to IRAM_YIELD so COP never touches CPU's OSOS kernel stack. */
-static void __attribute__((target("arm"),noinline)) xf2_os_sleep_1tick(int idle_only) {
-    if (!idle_only && *(volatile uint8_t *)0x60000000u == 0x55u) {
-        ((void (*)(uint32_t, uint32_t))0x9155cu)(0u, 1u);
+static void __attribute__((target("arm"),noinline)) xf2_os_sleep(uint32_t ms) {
+    if (ms && *(volatile uint8_t *)0x60000000u == 0x55u) {
+        ((void (*)(uint32_t, uint32_t))0x9155cu)(0u, ms);
     } else {
         IRAM_YIELD();
     }
@@ -79,7 +81,7 @@ static void __attribute__((target("arm"),noinline)) xf2_os_sleep_1tick(int idle_
 }
 static void __attribute__((target("thumb"),noinline)) xf2_wait_sleep(uint32_t loop_id) {
     XF2_PD.spin_loop_id = loop_id;
-    xf2_os_sleep_1tick(0);
+    xf2_os_sleep(loop_id==XF2_LOOP_WORKER_POLL?10u:1u);
     XF2_PD.spin_loop_id = XF2_LOOP_NONE;
 }
 /* A frame costs ~19 ms of the 23.2 ms it plays for. Rounding every in-flight
@@ -715,24 +717,31 @@ static int __attribute__((target("thumb"),noinline)) xf2_worker_probe(uint8_t *q
     }
     uint32_t req=g_xf2_flush_req;
     xf2_restore(irq);
-    if(!ready && !playing && g_xf2_flush_ack!=req) {
+    if(!ready && !playing) {
         g_xf2_flush_ack=req;
         xf2_cache_flush();
     }
     return ready;
 }
-/* The producer runs on the COP. Masking interrupts there does not exclude
- * this CPU task, so a one-shot wake can be lost between the probe and the
- * mailbox wait, and no producer runs at all between two tracks. Poll instead:
- * a tick is 10 ms and the output queue holds 139 ms. A real mailbox message
- * (stock control or the cancel notice) still returns to the stock receiver. */
+/* All of the current source is published, or no producer runs: nobody is left
+ * to wake this worker until the next track decodes. Nap 10 ms. Return 0 when
+ * attended, or when a stock message waits: the caller must receive it. */
+static int __attribute__((target("thumb"),noinline)) xf2_unattended_nap(uint8_t *q) {
+    if(!*(volatile uint32_t *)(q+0x1fc0u) || !xf2_fs_hooks_armed() || !g_xf2_active ||
+       (g_xf2_producing && !(XF2_A.reader<XF2_A.writer && xf_audio_current(&XF2_A)->eof)))return 0;
+    g_xf2_sleeping=XF2_SLEEP_POLL;
+    xf2_wait_sleep(XF2_LOOP_WORKER_POLL);
+    xf2_cache_flush();
+    return 2;
+}
+/* While a producer runs, block on the stock mailbox: it retries the wake on
+ * every pass. Polling through a whole song froze the device in a seek
+ * (bcf1d9d3). Unattended, poll every 10 ms; the queue holds 139 ms. A real
+ * mailbox message always returns to the stock receiver. */
 int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
     for(;;) {
         int ready=xf2_worker_probe(q);
-        if(ready || !xf2_fs_hooks_armed() || !g_xf2_active || !*(volatile uint32_t *)(q+0x1fc0u))return ready;
-        g_xf2_sleeping=XF2_SLEEP_POLL;
-        xf2_wait_sleep(XF2_LOOP_WORKER_POLL);
-        xf2_cache_flush();
+        if(ready || !xf2_unattended_nap(q))return ready;
     }
 }
 __attribute__((naked)) void hook_xf2_wait(void) {
@@ -750,24 +759,18 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_acquire(uint8_t *q,uint
     }
     uint32_t retire_before=XF2_DMA_DIAG[0];
     uint8_t *slot=0;
-    for(;;) {
-        IRAM_PCMQ_ACQUIRE(q,&slot);
-        if(slot)break;
-        /* During inter-track EOF drain (!producing), no producer loop is running
-         * to wake us from mailbox sleep. Sleep 1 OSOS tick (10 ms) so lower-
-         * priority tasks (ATA/FS/USB/UI) run while keeping the 32-slot pool full. */
-        if(g_xf2_active && !g_xf2_producing && !g_xf2_disarming && !XF2_A.cancelled &&
-           XF2_A.reader<XF2_A.writer && xf_audio_current(&XF2_A)->eof!=0u) {
-            if(PP5020_USEC_TIMER-g_xf2_worker_at>=2000000u)xf2_abort_wait(XF_POOL | (1u << 8));
-            xf2_wait_sleep(XF2_LOOP_WORKER_ACQUIRE);
-            continue;
-        }
+    IRAM_PCMQ_ACQUIRE(q,&slot);
+    if(!slot) {
+        /* The queue is full and nobody will wake us. Release the reservation,
+         * nap and probe again; blocking on the mailbox here lost the end of
+         * the song (70fb0b23). */
+        g_xf2_busy=0;
+        if(xf2_unattended_nap(q))return 2;
         /* Only wait for a DMA retire in steady state when DMA is running
          * (started && !paused). Before the first prime/commit, after seek
          * reset, or while paused, never wait on a DMA retire. */
         uint8_t *eng=*(uint8_t **)(q+0x5cu);
         int dma_live=eng && *(volatile uint32_t *)(eng+0x1940u) && !*(volatile uint32_t *)(eng+0x28u);
-        g_xf2_busy=0;
         g_xf2_pool_wait=dma_live?1u:0u;
         g_xf2_sleeping=1;
         XF2_DMA_DIAG[3]=retire_before;
@@ -782,8 +785,8 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_acquire(uint8_t *q,uint
     return 1;
 }
 __attribute__((naked)) void hook_xf2_acquire(void) {
-    __asm__ volatile("push {r2,r3,ip,lr}\nbl xf2_worker_acquire\ncmp r0,#0\npop {r2,r3,ip,lr}\n"
-                     "ldrne pc,=0x15134c\nldr pc,=0x151330\n.ltorg\n");
+    __asm__ volatile("push {r2,r3,ip,lr}\nbl xf2_worker_acquire\ncmp r0,#1\npop {r2,r3,ip,lr}\n"
+                     "ldreq pc,=0x15134c\nldrhi pc,=0x151324\nldr pc,=0x151330\n.ltorg\n");
 }
 /* 151360 has the original process ABI. q = descriptor - 88. */
 static uint32_t __attribute__((target("thumb"),noinline)) xf2_process(uint8_t *engine,uint8_t *format,uint8_t *pcm,uint32_t bytes) {
@@ -1042,7 +1045,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_decode_yield(uint32_t 
     XF2_PD.decode_wait_reason=reason;
     XF2_PD.decode_exit_tag=tag;
     XF2_PD.decode_yields++;
-    if(reason==XF2_WAIT_COP_FLIGHT && !xf2_low_prio_overdue())xf2_os_sleep_1tick(1);
+    if(reason==XF2_WAIT_COP_FLIGHT && !xf2_low_prio_overdue())xf2_os_sleep(0u);
     else xf2_wait_sleep(loop_id);
     uint32_t dt=PP5020_USEC_TIMER-t0;
     XF2_PD.decode_wait_us+=dt;

@@ -2186,7 +2186,7 @@ uint32_t hook_host_timer(uint32_t *ev) {
 void hook_decode_loop(uint8_t *,uint32_t *);
 /* Enter the linked call sites with a private null sentinel. No live
  * playback or second host command is needed at idle Main. */
-static void __attribute__((noinline)) xf2_xhng(unsigned type) {
+static void __attribute__((target("thumb"),noinline)) xf2_xhng(unsigned type) {
     if (type==XF_UI) {
         xf2_host_irq_save();
         /* A masked CPU cannot take the IRQ. Poll the same supervisor. */
@@ -2195,7 +2195,7 @@ static void __attribute__((noinline)) xf2_xhng(unsigned type) {
     if (type==XF_WORKER) {
         g_xf2_worker_at=g_xf2_ui_at;
         g_xf2_busy=1;
-        __asm__ volatile("mov r4,#0\nldr pc,=0x151324\n.ltorg" ::: "r4","memory");
+        __asm__ volatile("mov r4,#0\nldr r3,=0x151324\nbx r3\n.align 2\n.ltorg" ::: "r3","r4","memory");
         __builtin_unreachable();
     }
     if (type==XF_DECODER) hook_decode_loop(0,0);
