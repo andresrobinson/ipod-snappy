@@ -14,8 +14,8 @@ import ipod_ctl as c  # noqa: E402
 
 SERIAL = c.MINI_SERIAL
 MAGIC = 0x58463244  # "XF2D"
-VERSION = 1
-DIAG_WORDS = 90
+VERSION = 2
+DIAG_WORDS = 93
 DIAG_SIZE = DIAG_WORDS * 4
 PLAY_TAG = 0x58465000
 FAULT_TAG = 0x5846E000
@@ -39,7 +39,7 @@ def vendor42(tag: bytes) -> bytes:
 
 
 def decode_diag(raw: bytes) -> dict:
-    """Decode a 360-byte F7 42 XF2D v1 snapshot into a structured dict."""
+    """Decode a 372-byte F7 42 XF2D v2 snapshot into a structured dict."""
     if len(raw) < DIAG_SIZE:
         raise RuntimeError(f"truncated XF2D snapshot ({len(raw)} bytes, expected {DIAG_SIZE})")
     w = struct.unpack_from(f"<{DIAG_WORDS}I", raw)
@@ -167,6 +167,11 @@ def decode_diag(raw: bytes) -> dict:
         "last_play_fault": last_play_fault,
         "stage_ring_total": stage_total,
         "stage_ring": stage_ring,
+        # Open-path sub-step markers (1=xf2_track, 2=mfil_queue, 3=before_setup,
+        # 4=set_vol/pre-fs-open, 5=dma_reset/pre-codec-open, 6=pcmq_reinit, 7=decode_loop)
+        "open_step": w[90],
+        "open_step_at": w[91],
+        "open_step_mask": w[92],
     }
 
 

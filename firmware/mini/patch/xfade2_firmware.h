@@ -172,7 +172,14 @@ void __attribute__((target("thumb"))) xf2_xf2s_cov_fill(uint32_t *d) {
 #define XF2_WORKER_RENDER_CHUNK 4u
 #define XF2_WAIT_US 100000u
 #define XF2_STEREO_FRAME_BYTES 4u
-void xf2_boot(void) {
+static void __attribute__((target("thumb"),noinline)) xf2_open_mark(uint32_t step) {
+    if(!xf2_fs_hooks_armed())return;
+    g_xf2_open_step=step;
+    g_xf2_open_step_at=PP5020_USEC_TIMER;
+    if(step==1u){g_xf2_open_step_mask=2u;g_xf2_open_engine=0;}
+    else g_xf2_open_step_mask|=1u<<step;
+}
+static void __attribute__((target("thumb"),noinline)) xf2_boot(void) {
 #ifdef PATCH_XFADE2_FAILSAFE
     extern volatile uint8_t g_xf2_host_boot_failed;
     if(g_xf2_host_boot_failed)return;
@@ -326,6 +333,7 @@ static void xf2_track(void *player,uint8_t *ctrl) {
         g_xf2_opening=1;
     }
     xf2_play(1);
+    xf2_open_mark(1u);
     if(changed)
         xf_change(&XF2_T.coverage,&g_xf2_history,(g_last_menu_mask&MENU_BIT_CROSSFADE)!=0);
     xf2_restore(irq);
@@ -429,7 +437,7 @@ __attribute__((naked)) void hook_xf2_wait(void) {
  * that same slot at the stock worker stage, then process/pack/commit normally.
  * No producer acquisition, and never touch engine+1948 in the spool path.
  * A failed actual pool acquisition yields with no transaction pinned. */
-int xf2_worker_acquire(uint8_t *q,uint8_t **out) {
+int __attribute__((target("thumb"),noinline)) xf2_worker_acquire(uint8_t *q,uint8_t **out) {
     if(!xf2_fs_hooks_armed() || g_xf2_disarming || !g_xf2_busy){
         if(g_xf2_busy){g_xf2_busy=0;return 0;}
         ((fn_pcmq_acquire_t)0x20c88u)(q,out);return 1;
@@ -868,7 +876,8 @@ void xf2_before_setup(uint8_t *engine) {
         g_xf2_opening=1;
     }
     /* No B format yet. Keep A pinned through setup. */
-    (void)engine;
+    g_xf2_open_engine=engine;
+    xf2_open_mark(3u);
 }
 __attribute__((naked)) void hook_xf2_setup(void) {
     __asm__ volatile("push {r0-r3,ip,lr}\nbl xf2_before_setup\npop {r0-r3,ip,lr}\n"
@@ -880,6 +889,7 @@ void __attribute__((target("thumb"),noinline)) xf2_session_end(void) {
     uint32_t irq=xf2_irq();
     g_audio_engine=0;
     g_xf2_opening=0;
+    g_xf2_open_engine=0;
     g_xf2_polling=0;
     g_xf2_adv_n=0;
     g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
@@ -892,7 +902,7 @@ void __attribute__((target("thumb"),noinline)) xf2_session_end(void) {
 
 #ifdef PATCH_XFADE2_FAILSAFE
 #define XF2_DIAG_MAGIC   0x58463244u /* "XF2D" */
-#define XF2_DIAG_VERSION 1u
+#define XF2_DIAG_VERSION 2u
 typedef struct {
     uint32_t magic, version, size, now_us;
     uint32_t xf_writer, xf_reader, xf_used, xf_a_published, xf_a_consumed, xf_a_end, xf_flags;
@@ -905,6 +915,7 @@ typedef struct {
     uint32_t cop[4], cop7_starve, cop_last_publish_us;
     uint32_t last_play_stage, stage_ring_total;
     xf2_stage_entry_t stage_ring[16];
+    uint32_t open_step, open_step_at, open_step_mask;
 } xf2_diag_t;
 static xf2_diag_t g_xf2_diag __attribute__((aligned(32)));
 /* Read-only diagnostic snapshot: takes no locks, writes only to g_xf2_diag. */
@@ -927,7 +938,8 @@ const void * __attribute__((target("thumb"),noinline)) xf2_diag_snapshot(uint32_
         ((g_xf2.cancelled & 1u) << 2) | ((g_xf2.starved & 3u) << 4) |
         ((a->eof & 1u) << 8) | ((a->eligible & 1u) << 9) |
         ((a->decided & 1u) << 10) | ((a->fading & 1u) << 11);
-    volatile uint8_t *e = g_audio_engine ? g_audio_engine : g_dev_ctl.cur_engine;
+    volatile uint8_t *e = g_audio_engine ? g_audio_engine :
+        (g_dev_ctl.cur_engine ? g_dev_ctl.cur_engine : g_xf2_open_engine);
     uint32_t psb = 0, esb = 0, pslots = 0, primed = 0, pready = 0, qcred = 0;
     uint32_t dstart = 0, dpaused = 0, e2994 = 0xffffffffu, e2e08 = 0;
     if (e) {
@@ -979,6 +991,10 @@ const void * __attribute__((target("thumb"),noinline)) xf2_diag_snapshot(uint32_
     *p++ = XF2_COP[7]; *p++ = XF2_DMA_DIAG[2];
     *p++ = XF2_PLAY; *p++ = g_xf2_stage_total;
     memcpy(p, (const void *)g_xf2_stage_ring, sizeof(g_xf2_stage_ring));
+    p += 32;
+    *p++ = g_xf2_open_step;
+    *p++ = g_xf2_open_step_at;
+    *p++ = g_xf2_open_step_mask;
     return base;
 }
 #endif

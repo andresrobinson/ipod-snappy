@@ -8,6 +8,8 @@ enum xf2_fault {
 };
 #define XF2_FAULT_TAG 0x5846e000u
 static volatile uint32_t g_xf2_open_at, g_xf2_opening;
+static volatile uint32_t g_xf2_open_step, g_xf2_open_step_at, g_xf2_open_step_mask;
+static volatile uint8_t *volatile g_xf2_open_engine;
 static volatile uint32_t g_xf2_ui_at, g_xf2_worker_at, g_xf2_decode_at;
 static volatile uint32_t g_xf2_usb_at, g_xf2_pool_wait;
 /* Isolate the uncached enable from dirty BSS and cached writers. The

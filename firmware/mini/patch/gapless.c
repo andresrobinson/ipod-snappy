@@ -1188,6 +1188,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_gain_copy(uint8_t *,co
 static void xf2_mark_buffer(uint8_t *);
 static int xf2_on(void);
 static void __attribute__((target("thumb"),noinline)) xf2_track(void *,uint8_t *ctrl);
+static void __attribute__((target("thumb"),noinline)) xf2_open_mark(uint32_t step);
 static int __attribute__((target("thumb"),noinline)) xf2_decode(uint8_t *,uint32_t *,const gapless_entry_t *,uint32_t,uint64_t,uint64_t,uint64_t);
 static int xf2_fallback_drain(uint8_t *,uint32_t *,const gapless_entry_t *,uint32_t);
 extern uint32_t g_xf2_active;
@@ -1558,6 +1559,9 @@ static uint32_t parse_leading_decimal_auto(const uint8_t *p, uint32_t max_chars)
  */
 void hook_mfil_queue(const char *path_in_r4, void *dst_pstr, uint32_t max_len) {
     ensure_bss_init();
+#ifdef PATCH_XFADE2
+    xf2_open_mark(2u);
+#endif
 #ifdef PATCH_GAPLESS
     ensure_gapless_bufs();
     if (path_in_r4 != (const char *)0) {
@@ -5425,6 +5429,9 @@ int hook_dma_is_stopped(uint8_t *engine, uint32_t state) {
 /* ---- Hook 12: Volume update at track open (0x0010cd14, replaces bl 0x001467f4) ---- */
 uint32_t hook_set_vol(uint8_t *engine, uint32_t vol) {
     ensure_bss_init();
+#ifdef PATCH_XFADE2
+    xf2_open_mark(4u);
+#endif
     B12_EVENT(16,engine,0,0,0);
     if (g_seamless_active) {
         return 0u;
@@ -5435,6 +5442,9 @@ uint32_t hook_set_vol(uint8_t *engine, uint32_t vol) {
 /* ---- Hook 3: DMA reset at track open (0x0010cf00, replaces bl 0x00109f8c) ---- */
 void hook_dma_reset(void *pcmq, uint32_t a, uint32_t b) {
     ensure_bss_init();
+#ifdef PATCH_XFADE2
+    xf2_open_mark(5u);
+#endif
     if (g_seamless_active) {
         return;
     }
@@ -5445,6 +5455,7 @@ void hook_dma_reset(void *pcmq, uint32_t a, uint32_t b) {
 uint32_t hook_pcmq_reinit(void *pcmq, uint32_t slot_bytes) {
     ensure_bss_init();
 #ifdef PATCH_XFADE2
+    xf2_open_mark(6u);
     /* Native PCM always uses the existing stereo output pool. Decoder
      * packet sizes only affect the producer scratch slots. */
     if (xf2_fs_hooks_armed() && g_xf2_active && g_seamless_active) return 1u;
@@ -5612,6 +5623,7 @@ static void b11_record(uint32_t kind, uint32_t track, uint8_t *engine, uint32_t 
 static void __attribute__((target("thumb"),noinline)) decode_body(uint8_t *,uint32_t *);
 void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
     ensure_bss_init();
+    xf2_open_mark(7u);
     g_xf2_decode_at = PP5020_USEC_TIMER;
     g_xf2_producing = xf2_fs_hooks_armed();
     g_xf2_opening = 0;

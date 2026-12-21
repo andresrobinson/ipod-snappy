@@ -1028,8 +1028,9 @@ def diag_snapshot_readonly():
 
     # 1. Callable at idle (unarmed, engine == NULL)
     idle = fetch_xf2d()
-    assert idle['magic'] == 'XF2D' and idle['version'] == 1 and idle['size'] == 360
+    assert idle['magic'] == 'XF2D' and idle['version'] == 2 and idle['size'] == 372
     assert idle['eng_2994'] == 0xffffffff and idle['watch_live'] == 0 and idle['host_state'] == 0
+    assert idle['open_step'] == 0 and idle['open_step_at'] == 0 and idle['open_step_mask'] == 0
 
     # 2. Arm and construct a stalled playback state (with busy=1, disarming=1, active=1)
     start = 0x2000000
@@ -1063,6 +1064,21 @@ def diag_snapshot_readonly():
     put(pool + 0x30, slots)
     cpu.mem_write(slots + 8, b'\x09')
     cpu.mem_write(slots + 24, b'\x09')
+
+    # 1b. Verify open-path sub-step markers and live engine visibility during open
+    #     (before g_audio_engine or g_dev_ctl.cur_engine are set).
+    put(timer, start + 50)
+    call(sym['xf2_open_mark'] | 1, stop, 1)
+    put(timer, start + 60)
+    call(sym['xf2_before_setup'], stop, engine)
+    open_snap = fetch_xf2d()
+    assert open_snap['opening'] == 1
+    assert open_snap['open_step'] == 3 and open_snap['open_step_at'] == start + 60
+    assert open_snap['open_step_mask'] == ((1 << 1) | (1 << 3))
+    assert open_snap['eng_2994'] == 0 and open_snap['eng_2e08'] == 3008
+    assert open_snap['pool_slot_bytes'] == 4096 and open_snap['engine_slot_bytes'] == 4096
+    put(sym['g_xf2_opening'], 0)
+    put(sym['g_xf2_open_at'], 0)
 
     put(sym['g_audio_engine'], engine)
     put(sym['g_dev_ctl'] + 24, 0x233a72d0)
@@ -1143,7 +1159,9 @@ def diag_snapshot_readonly():
     assert snap['cop_last_publish_us'] == start + 600
     assert snap['last_play_stage'] == 6 and snap['stage_ring_total'] == 6
     assert [e['stage'] for e in snap['stage_ring']] == [1, 2, 3, 4, 5, 6]
-    print('PASS XF2D read-only diagnostic snapshot (idle + stalled, zero mutations)')
+    assert snap['open_step'] == 3 and snap['open_step_at'] == start + 60
+    assert snap['open_step_mask'] == ((1 << 1) | (1 << 3))
+    print('PASS XF2D read-only diagnostic snapshot (idle + open + stalled, zero mutations)')
 
 
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (

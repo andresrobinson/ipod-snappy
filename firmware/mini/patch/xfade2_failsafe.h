@@ -66,7 +66,7 @@ static void xf2_stage(unsigned stage) {
     XF2_STAGE = XF2_STAGE_TAG | stage;
 }
 
-static void xf2_boot(void);
+static void __attribute__((target("thumb"),noinline)) xf2_boot(void);
 void xf2_session_end(void);
 
 int xf2_host_disk_mode(void);
@@ -146,7 +146,7 @@ static int xf2_host_can_arm(void) {
     return 0;
 }
 
-static void xf2_host_try_arm(void) {
+static void __attribute__((target("thumb"),noinline)) xf2_host_try_arm(void) {
 #ifdef PATCH_XFADE2_FAILSAFE
     if (g_xf2_host_boot_failed != 0u) {
         xf2_host_mark_failed();
@@ -212,6 +212,7 @@ static void xf2_host_scsi_disarm(void) {
     g_xf2_host_scsi_code = XF2_SCSI_OK;
     g_xf2_disarming = 0;
     g_xf2_opening = 0;
+    g_xf2_open_engine = 0;
     g_xf2_pool_wait = 0;
     xf2_host_finish_disarm();
     xf2_watch_stop();
