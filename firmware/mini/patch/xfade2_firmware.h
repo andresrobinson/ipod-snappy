@@ -406,7 +406,10 @@ static void __attribute__((target("thumb"),noinline)) xf2_signal(uint8_t *q) {
 }
 static void __attribute__((target("thumb"),noinline)) xf2_signal_ready(uint8_t *q) {
     uint32_t irq=xf2_irq();
-    int wake=g_xf2_active && g_xf2_sleeping && xf_audio_available(&g_xf2,XF_AUDIO_BLOCK)!=0;
+    int wake=g_xf2_active && !g_xf2_busy &&
+        (g_xf2_sleeping || *(volatile uint32_t *)(q+0x1fc0u)!=0u) &&
+        xf_audio_available(&g_xf2,XF_AUDIO_BLOCK)!=0;
+    if(wake)g_xf2_sleeping=1u;
     xf2_restore(irq);
     if(wake)xf2_signal(q);
 }
@@ -684,6 +687,7 @@ start_source:
     uint16_t offsets[8],lengths[8];uint32_t partial=0;
     uint32_t irq=xf2_irq();xf2_event_record(2);xf2_restore(irq);
     for(uint32_t decode_spins=0;!stopped;decode_spins++) {
+        int did_work=0;
         if(decode_spins>=XF2_DECODE_WAIT_CAP)xf2_trip(XF_FRAME);
         if(!flight && (engine[0x2994]==1 || engine[0x2994]==2))decode_spins=0;
         if(!xf2_fs_hooks_armed() && !flight){stopped=1;break;}
@@ -691,7 +695,7 @@ start_source:
         if(!flight && (engine[0x2994u]==1u || engine[0x2994u]==2u))goto poll_commands;
         if(!flight && !eof && wr-rd<7u && (decoded>=end || xf_audio_room(&g_xf2)>0u)) {
             uint8_t *out=scratch_slot(wr&7u);
-            if(codec_decode_frame(codec,out,1000u)){flight=1;g_xf2_prod_diag.flight=1;}
+            if(codec_decode_frame(codec,out,1000u)){flight=1;g_xf2_prod_diag.flight=1;did_work=1;}
         }
         if(flight && codec_is_frame_ready(codec)) {
             /* MP3/ALAC Decode return synchronously after their DSP leaf; unlike
@@ -707,7 +711,7 @@ start_source:
             g_xf2_prod_diag.last_read_off=(uint32_t)from;
             g_xf2_prod_diag.file_chunk_idx=(*codec==0x2398cu)?*(volatile uint32_t *)((uint8_t *)codec+0x2cd4u):0xffffffffu;
             g_xf2_prod_diag.flight=0;
-            wr++;flight=0;
+            wr++;flight=0;did_work=1;
         }
         eof=codec_is_eof(codec)!=0;
         g_xf2_prod_diag.eof=(uint8_t)eof;
@@ -739,6 +743,7 @@ start_source:
             if(sent || lengths[slot]==partial) {
                 if(!old && sent)xf2_play(4);
                 partial+=sent*frame_bytes;if(partial==lengths[slot]){rd++;partial=0;}
+                did_work=1;
             }
         }
         /* Retry after pool backpressure even with no new publication. */
@@ -755,7 +760,7 @@ start_source:
 poll_commands:
         if(xf2_poll(engine,codec,&seek)){stopped=1;break;}
         if(seek)goto restart_seek;
-        IRAM_YIELD();
+        if(!did_work)IRAM_YIELD();
     }
     if(stopped){
         xf2_cancel(q);

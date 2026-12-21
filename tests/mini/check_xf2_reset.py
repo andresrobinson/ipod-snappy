@@ -887,19 +887,30 @@ def song_prime_and_recovery():
     slots_committed = 0
     slots_retired = 0
     spurious_wakes = 0
+    lost_wake_injected = False
+    wakes_seen = 0
     last_irq_us = now_us
     yield_reason = None
 
     def sim_hook(uc, addr, size, user_data):
         nonlocal worker_sleeping, event_pending, pool_used, dma_started
         nonlocal dma_next_retire_us, cop_pending_us, yield_reason
-        nonlocal slots_committed, spurious_wakes
+        nonlocal slots_committed, spurious_wakes, lost_wake_injected, wakes_seen
         if addr == ev_sig:
+            wakes_seen += 1
             # Check whether the spool actually has audio available when woken.
             pub = read(sym['g_xf2'] + 0x08)
             con = read(sym['g_xf2'] + 0x0c)
             if pub <= con:
                 spurious_wakes += 1
+            if not lost_wake_injected:
+                # Simulate a lost wake where q_mbox_empty returns to 1 while
+                # g_xf2_sleeping is 0 and worker stays asleep; xf2_signal_ready
+                # must re-wake on the next producer iteration instead of stalling.
+                lost_wake_injected = True
+                put(box + 0x44, 1)
+                worker_sleeping = True
+                return
             event_pending = True
             worker_sleeping = False
         elif addr == ev_wait:
@@ -990,6 +1001,7 @@ def song_prime_and_recovery():
     assert dma_started and slots_retired > 200, f'dma_started={dma_started} retired={slots_retired}'
     assert samples_out >= 5 * 44100, f'audio did not advance past 5 s: {samples_out} samples'
     assert spurious_wakes == 0, f'spurious mailbox wakes on empty spool: {spurious_wakes}'
+    assert lost_wake_injected and wakes_seen >= 2, f'lost wake not recovered: wakes={wakes_seen}'
 
     # Check 3: A woken/busy worker (g_xf2_sleeping=0) that genuinely hangs still
     # trips XF_WORKER (cause 2) -> REBT at 3 s.
