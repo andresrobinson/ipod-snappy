@@ -587,6 +587,176 @@ def freeze_watch_and_disarm():
     print('PASS stage-independent 0x17 audio watchdog and immediate DSAR while stalled')
 
 
+def song_prime_and_recovery():
+    """Verify real-song prime/path-hash/worker-sleep behavior and REBT on abort_wait."""
+    put(0x70000000, 0x32 << 16)
+    engine, queue = 0x510000, 0x520000
+    dev = sym['g_dev_ctl']
+    start = 0xfffd0000
+
+    # 1. Recovery gap: xf2_abort_wait (XF_GAP / XF_POOL / XF_FORMAT / XF_GAIN) while
+    #    producing must REBT with the exact cause recorded, never disarm into a freeze.
+    for cause in (6, 7, 8, 9):
+        reload_os(0)
+        cpu.mem_write(host, b'\x02')
+        put(watch, 1)
+        cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+        put(sym['g_xf2_active'], 1)
+        call(sym['xf2_abort_wait'], 0xf74, cause)
+        assert read(0x4001ff34) == (0x5846e000 | cause)
+        assert cpu.mem_read(host, 1)[0] == 0
+        reload_os(cause)
+    print('PASS xf2_abort_wait trips REBT with cause recorded (never disarmed-but-frozen)')
+
+    # 2. Real-file test using local/mini-runs/20261220/song/{iTunesDB,freeze-song.m4a}.
+    #    Skips cleanly when absent (user data is never committed).
+    song_dir = Path('local/mini-runs/20261220/song')
+    db_path = song_dir / 'iTunesDB'
+    m4a_path = song_dir / 'freeze-song.m4a'
+    if not (db_path.is_file() and m4a_path.is_file()):
+        print('SKIP real-song metadata check (local/mini-runs/20261220/song absent)')
+        return
+
+    db = db_path.read_bytes()
+    tracks = {}
+    pos = 0
+    while True:
+        idx = db.find(b'mhit', pos)
+        if idx < 0:
+            break
+        hlen, tlen = struct.unpack_from('<II', db, idx + 4)
+        if 0x100 <= hlen <= 0x400 and hlen <= tlen:
+            tid = struct.unpack_from('<Q', db, idx + 0x70)[0] & 0xffffffff
+            if tid in (0x233a72d0, 0x9b502eda):
+                h = db[idx:idx + hlen]
+                p, end, loc = idx + hlen, idx + tlen, ''
+                while p + 16 <= end and db[p:p + 4] == b'mhod':
+                    mh_h, mh_t, mh_tp = struct.unpack_from('<III', db, p + 4)
+                    if mh_tp == 2:
+                        slen = struct.unpack_from('<I', db, p + mh_h + 4)[0]
+                        loc = db[p + mh_h + 16:p + mh_h + 16 + slen].decode('utf-16le')
+                        break
+                    p += mh_t
+                tracks[tid] = (
+                    h,
+                    struct.unpack_from('<I', h, 0xb8)[0],
+                    struct.unpack_from('<Q', h, 0xbc)[0],
+                    loc,
+                )
+        pos = idx + 4
+    assert 0x233a72d0 in tracks and 0x9b502eda in tracks
+
+    m4a = m4a_path.read_bytes()
+    assert m4a.find(b'iTunSMPB') == -1
+    elst = m4a.find(b'elst')
+    assert elst > 0
+    seg_dur, media_time = struct.unpack_from('>Ii', m4a, elst + 12)
+    _, pregap_f, samples_f, loc_f = tracks[0x233a72d0]
+    assert pregap_f == media_time == 2112 and samples_f == seg_dur == 8483516
+
+    # 2a. Verify xf2_prepare_next binds the exact source_key for both the 41-char
+    #     libgpod path (0x233a72d0) and the 32-char path (0x9b502eda).
+    reload_os(0)
+    for addr in (0x3f4c4, 0xa693c, 0x45d80, 0xfb7b0):
+        put(addr, 0xe12fff1e)
+    cpu.ctl_flush_tb()
+    cpu.mem_write(host, b'\x02')
+    put(sym['g_xf2_policy'], 3)
+    put(sym['g_xf2_sc'], 1)
+    mhit_buf, path_buf, ctrl_obj, entry_obj, track_obj, prefs_obj = (
+        0x530000, 0x531000, 0x532000, 0x533000, 0x534000, 0x535000
+    )
+    put(ctrl_obj, prefs_obj)
+    cpu.mem_write(prefs_obj + 0xb1e, b'\x01')
+    for mfil_id, tid in ((101, 0x233a72d0), (102, 0x9b502eda)):
+        h, pregap, samples, loc = tracks[tid]
+        loc_b = loc.encode('ascii') + b'\x00'
+        cpu.mem_write(mhit_buf, h)
+        cpu.reg_write(UC_ARM_REG_R2, len(h))
+        call(sym['hook_mhit_parsed'], stop, mhit_buf, len(h))
+        cpu.mem_write(path_buf, loc_b)
+        cpu.reg_write(UC_ARM_REG_R2, len(loc))
+        call(sym['hook_location_parsed'], stop, track_obj, path_buf)
+        cpu.mem_write(path_buf, loc_b)
+        put(path_buf + 0x10c, mfil_id)
+        cpu.reg_write(UC_ARM_REG_R2, 255)
+        call(sym['hook_mfil_queue'], stop, path_buf, path_buf + 0x200)
+        # Retrieve source_key cached for mfil_id in g_mfil_cache (4 u32s per slot)
+        cached_key = 0
+        for i in range(32):
+            base = sym['g_mfil_cache'] + 16 * i
+            if read(base) == mfil_id:
+                cached_key = read(base + 12)
+                break
+        assert cached_key != 0
+        cpu.mem_write(track_obj + 0xb0, loc_b)
+        put(track_obj + 0xe0, tid)
+        put(sym['g_xf2_gains'], 0)
+        cpu.reg_write(UC_ARM_REG_R2, track_obj)
+        call(sym['xf2_prepare_next'] | 1, stop, ctrl_obj, entry_obj)
+        bound = {read(sym['g_xf2_gains'] + 8 * i) for i in range(8)}
+        assert cached_key in bound, f'key mismatch for 0x{tid:08x} (len {len(loc)})'
+
+    # 2b. Prime 3 slots from 0x233a72d0's real pregap (2112 -> eff_pregap 1088 ->
+    #     960 + 1024 + 1024 = 3008 samples = 68 ms), reach stage 7, then hit an
+    #     empty publication gap in xf2_worker_ready: worker must sleep immediately
+    #     (no busy-spin, no XF_GAP disarm) and a persistent stall must trip 0x17 REBT.
+    reload_os(0)
+    for addr in (0x112544, 0x114d3c, 0x11a280, 0xe44fc, 0xe5734, 0xf5078,
+                 0xf4668, 0x9a908, 0x7727c, 0x14ddc0):
+        put(addr, 0xe12fff1e)
+    cpu.ctl_flush_tb()
+    put(timer, start - 50000)
+    put(0x60004000, 1)
+    put(0x60004020, 1)
+    put(0x60005000, 0x80000000)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    cpu.mem_write(engine, bytes(0x3000))
+    put(engine + 0x2e40, 44100)
+    put(engine + 0x2e80, queue)
+    put(queue + 0x5c, engine)
+    put(queue + 0x1fc0, 1)  # empty mailbox (would have entered XF_GAP busy-spin)
+    put(dev + 40, engine)
+    put(dev + 24, 0x233a72d0)
+    put(sym['g_audio_engine'], engine)
+    put(sym['g_xf2_active'], 1)
+    cpu.mem_write(sym['g_xf2_producing'], b'\x01')
+    # Set g_xf2 source 0 to 0x233a72d0's real state after 3 primed slots (3008 samples = 68 ms)
+    eff_pregap = pregap_f - 1024
+    primed = (1024 - (eff_pregap % 1024)) + 1024 + 1024
+    assert primed == 3008 and (primed * 1000) // 44100 == 68
+    gxf2 = sym['g_xf2']
+    put(gxf2 + 0x00, 1)           # sources[0].id
+    put(gxf2 + 0x08, primed)      # sources[0].published
+    put(gxf2 + 0x0c, primed)      # sources[0].consumed (gap: n == 0)
+    put(gxf2 + 0x10, samples_f)   # sources[0].end = 8483516
+    put(gxf2 + 0x14, 44100)       # sources[0].rate
+    put(gxf2 + 0x88, 1)           # writer
+    put(gxf2 + 0x8c, 0)           # reader
+    put(gxf2 + 0xa4, 1)           # started = 1
+    put(engine + 0x2e08, primed)  # 68 ms
+    put(sym['g_xf2_worker_at'], start)
+    put(sym['g_xf2_decode_at'], start)
+    put(timer, start)
+    call(sym['xf2_worker_ready'] | 1, stop, queue, limit=10000)
+    assert cpu.reg_read(UC_ARM_REG_R0) == 0
+    assert read(sym['g_xf2_sleeping']) == 1
+    assert cpu.mem_read(host, 1)[0] == 2 and read(watch) == 1
+    # If producer truly stalls here, 0x17 audio watchdog trips REBT at 1.55 s.
+    for i in range(32):
+        now = start + i * 50000
+        put(timer, now)
+        put(sym['g_xf2_ui_at'], now)
+        put(sym['g_xf2_worker_at'], now)
+        put(sym['g_xf2_decode_at'], now)
+        call(0x1582e8, 0xf74 if i == 31 else 0x1582ec)
+    assert read(0x4001ff34) == 0x5846e017
+    reload_os(23)
+    print('PASS real-song 0x233a72d0 path-hash, 68 ms gap sleep, and 0x17 REBT recovery')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -595,3 +765,4 @@ if not baseline:
     runaway_skip()
     abort_and_fault_hygiene()
     freeze_watch_and_disarm()
+    song_prime_and_recovery()

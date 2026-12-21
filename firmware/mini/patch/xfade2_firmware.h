@@ -205,12 +205,10 @@ void xf2_boot(void) {
 static xf_audio_marks g_xf2_gained;
 static xf_gain_bindings g_xf2_gains;
 static void __attribute__((target("thumb"),noinline)) xf2_quiesce(void);
-/* With no reserved slot, a running producer can take the normal DSAR
- * exit. Never hand a live transaction to stock if cancellation stalls. */
+/* Never disarm into a wedged stock player. Any armed wait timeout
+ * trips REBT with the exact cause recorded in the IRAM mailbox. */
 static void __attribute__((noinline)) xf2_abort_wait(unsigned cause) {
-    if(!g_xf2_producing)xf2_trip(cause);
-    XF2_PLAY=XF2_FAULT_TAG | cause;
-    xf2_host_scsi_disarm();
+    xf2_trip(cause);
 }
 static int __attribute__((target("thumb"),noinline)) xf2_capture_decode_gain(uint8_t *engine,uint32_t *codec) {
     if(!xf2_fs_hooks_armed())return 1;
@@ -267,7 +265,8 @@ static void __attribute__((target("thumb"),noinline)) xf2_prepare_next(const uin
     if(prefs && prefs[0xb1eu] && loudness_is_album_context(ctrl,entry,track,slot)) {
         uint16_t album=loudness_album_sc_from_slot(slot);if(album)sc=album;
     }
-    uint32_t key=hash_path_auto(track+0xb0u,37u);
+    /* Stock STOCK_SET_LOCATION (0xa696c) stores up to 0x37 (55) chars. */
+    uint32_t key=hash_path_auto(track+0xb0u,55u);
     uint32_t gain=xf_sc_gain(xf_sc_stock_adjust(sc),12);
     uint32_t irq=xf2_irq();xf_gain_bind(&g_xf2_gains,key,gain);xf2_restore(irq);
 }
@@ -393,28 +392,18 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
 #ifdef PATCH_XFADE2_FAILSAFE
     if(!q && XF_XHNG==XF_WORKER) for (;;) {}
 #endif
-    uint32_t since=PP5020_USEC_TIMER;
-retry: ;
     uint32_t irq=xf2_irq();
     if(!xf2_fs_hooks_armed() || !g_xf2_active) {
+        g_xf2_busy=0;
         xf2_restore(irq);
         return *(volatile uint32_t *)(q+0xe0u)!=0;
     }
     uint8_t state=(*(uint8_t **)(q+0x5c))[0x2994];
     uint32_t playing=!g_xf2_polling && !g_xf2_disarming && state!=1 && state!=2;
     uint32_t n=playing?xf_audio_available(&g_xf2,XF_AUDIO_BLOCK):0;
-    /* Once launched, keep checking the live source across publication
-     * gaps. Pending controls still go through the stock receiver. */
-    if(!n && playing && g_xf2.started && g_xf2.reader!=g_xf2.writer &&
-       *(volatile uint32_t *)(q+0x1fc0u)) {
-        xf2_restore(irq);
-        if(PP5020_USEC_TIMER-since>=2000000u) {
-            xf2_abort_wait(XF_GAP);
-            return 0;
-        }
-        IRAM_YIELD();
-        goto retry;
-    }
+    /* Never busy-yield on a publication gap: sleep on the stock mailbox
+     * so the producer can decode and wake us via xf2_signal_ready().
+     * Real stalls are caught by xf2_audio_watch (0x17, 1.5 s) -> REBT. */
     /* Reserve before returning readiness. DSAR may preempt at 151328. */
     g_xf2_busy=n!=0;
     g_xf2_sleeping=n?0u:1u;
