@@ -2284,7 +2284,7 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
         }
         if (cdb[2] == 'C' && cdb[3] == 'L' && cdb[4] == 'R' && cdb[5] == 'F') {
             XF_BOOT_FAULT = 0;
-            if ((XF2_PLAY ^ XF2_FAULT_TAG) <= XF_ABORT) XF2_PLAY = 0;
+            if ((XF2_PLAY ^ XF2_FAULT_TAG) <= XF_ACCOUNT) XF2_PLAY = 0;
             *xf2_fault_slot() = 0;
             return 0u;
         }

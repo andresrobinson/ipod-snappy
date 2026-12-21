@@ -73,7 +73,11 @@ typedef struct {
 } xf2_telemetry;
 static volatile xf2_telemetry g_xf2_telem __attribute__((aligned(32)));
 #define XF2_T (*(volatile xf2_telemetry *)((uintptr_t)&g_xf2_telem|0x10000000u))
-static xf_audio g_xf2;
+static xf_audio g_xf2 __attribute__((aligned(32)));
+static void __attribute__((target("thumb"),noinline)) xf2_check_account(void) {
+    if(xf2_fs_hooks_armed() && g_xf2_active && !xf_audio_account_ok(&g_xf2))
+        xf2_trip(XF_ACCOUNT);
+}
 static int16_t *g_xf2_arena;
 static uint32_t g_xf2_policy;
 static uint32_t g_xf2_enabled, g_xf2_sc, g_xf2_gain;
@@ -432,6 +436,8 @@ int __attribute__((target("thumb"),noinline)) xf2_worker_ready(uint8_t *q) {
     g_xf2_prod_diag.worker_ready_cnt++;
     uint8_t state=(*(uint8_t **)(q+0x5c))[0x2994];
     uint32_t playing=!g_xf2_polling && !g_xf2_disarming && state!=1 && state!=2;
+    xf_audio_advance(&g_xf2);
+    xf2_check_account();
     uint32_t n=playing?xf_audio_available(&g_xf2,XF_AUDIO_BLOCK):0;
     /* Never busy-yield on a publication gap: sleep on the stock mailbox
      * so the producer can decode and wake us via xf2_signal_ready().
@@ -509,9 +515,11 @@ static uint32_t __attribute__((target("thumb"),noinline)) xf2_process(uint8_t *e
         irq=xf2_irq();
     }
     g_xf2_bytes=rendered*XF2_STEREO_FRAME_BYTES;
+    xf2_check_account();
     int crossfade_ok=!old_decided && xf_audio_current(&g_xf2)->decided;
     if(crossfade_ok)xf2_event_record(4);
     xf2_restore(irq);
+    if(rendered)STOCK_CACHE_FLUSH();
     /* Stock EQ wrapper ABI: (pcmq, coefficient/state pointer, PCM, input bytes).
      * One global history on the mix; no per-source EQ execution. */
     void *eq=((void *(*)(void *))0x20c10u)(q);
@@ -586,6 +594,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_cancel(uint8_t *q) {
     *(uint32_t *)(engine+0x28)=0;
     g_xf2_polling=0;
     irq=xf2_irq();uint32_t errors=g_xf2.emergencies;(void)xf_audio_cancel_ack(&g_xf2,++g_xf2_epoch,1,1);g_xf2.emergencies=errors;g_xf2_gained=(xf_audio_marks){0};xf2_restore(irq);
+    STOCK_CACHE_FLUSH();
 }
 static void __attribute__((target("thumb"),noinline)) xf2_handback(uint8_t *engine,uint8_t *q) {
     xf2_cancel(q);
@@ -654,7 +663,9 @@ static int __attribute__((target("thumb"),noinline)) xf2_source_begin(uint32_t e
     int ok=xf_audio_begin(&g_xf2,end,rate,(uint16_t)g_xf2_decode_gain,eligible,successor);
     if(ok)xf_audio_attach(&g_xf2,&XF2_T.coverage,&g_xf2_history,channels,
                           successor && !g_xfade_next_ok);
-    xf2_restore(irq);return ok;
+    xf2_restore(irq);
+    if(ok)STOCK_CACHE_FLUSH();
+    return ok;
 }
 static int __attribute__((target("thumb"),noinline)) xf2_native_ok(uint8_t *engine,uint32_t *codec,const gapless_entry_t *entry,uint32_t packet) {
     /* A stock fallback's unpublished six packets/FIFO stay in its existing
@@ -680,6 +691,7 @@ static int __attribute__((target("thumb"),noinline)) xf2_decode(uint8_t *engine,
         if(g_seamless_active){g_seamless_active=0;STOCK_EOF_DRAIN(engine);}
         g_ring_wr=g_ring_rd=g_fifo_len=0;
         uint32_t errors=g_xf2.emergencies;xf_audio_init(&g_xf2,++g_xf2_epoch);g_xf2.emergencies=errors;
+        STOCK_CACHE_FLUSH();
         /* The worker can already be asleep on the stock mailbox. */
         g_xf2_worker_at=PP5020_USEC_TIMER;
         g_xf2_pool_wait=0;
@@ -746,6 +758,7 @@ start_source:
             if(n>XF_AUDIO_BLOCK)n=XF_AUDIO_BLOCK;
             const int16_t *pcm=(const int16_t *)((uintptr_t)(scratch_slot(slot)+offsets[slot]+partial)|0x10000000u);
             irq=xf2_irq();uint32_t old=g_xf2.sources[(g_xf2.writer-1u)&1u].published;
+            xf2_check_account();
             uint32_t room=xf_audio_room(&g_xf2);
             if(n>room)n=room;
             /* Only this producer can consume room. Let the worker and
@@ -760,11 +773,13 @@ start_source:
                 xf2_restore(irq);
                 irq=xf2_irq();
             }
+            xf2_check_account();
             const xf_audio_source *source=&g_xf2.sources[(g_xf2.writer-1u)&1u];
             if(source->id>1u && old<XF_AUDIO_BLOCK && source->published>=XF_AUDIO_BLOCK) {
                 xf2_event_record(3);
             }
             xf2_restore(irq);
+            if(sent)STOCK_CACHE_FLUSH();
             if(sent || lengths[slot]==partial) {
                 if(!old && sent)xf2_play(4);
                 partial+=sent*frame_bytes;if(partial==lengths[slot]){rd++;partial=0;}
@@ -777,7 +792,7 @@ start_source:
         if(eof && !flight && rd==wr) {
             irq=xf2_irq();int complete=xf_audio_eof(&g_xf2);XF2_T.retired_a+=wr;
             if(!complete)XF2_T.fallback++;
-            xf2_event_record(7);xf2_restore(irq);xf2_signal(q);break;
+            xf2_event_record(7);xf2_restore(irq);STOCK_CACHE_FLUSH();xf2_signal(q);break;
         }
         /* Commands cannot discard a COP output reservation. Poll only after
          * its writer has acknowledged completion/publication. */
@@ -984,7 +999,7 @@ const void * __attribute__((target("thumb"),noinline)) xf2_diag_snapshot(uint32_
     *p++ = PP5020_USEC_TIMER;
     *p++ = g_xf2.writer;
     *p++ = g_xf2.reader;
-    *p++ = g_xf2.produced - g_xf2.reclaimed;
+    *p++ = xf_audio_used(&g_xf2);
     const xf_audio_source *a = &g_xf2.sources[g_xf2.reader & 1u];
     *p++ = a->published;
     *p++ = a->consumed;

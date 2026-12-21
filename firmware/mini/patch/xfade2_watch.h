@@ -4,7 +4,7 @@
 enum xf2_fault {
     XF_UI=1, XF_WORKER, XF_DECODER, XF_USB, XF_CACHE, XF_GAP, XF_POOL,
     XF_FORMAT, XF_GAIN, XF_QUIESCE, XF_SOURCE, XF_FRAME, XF_TAIL, XF_DRAIN,
-    XF_FALLBACK, XF_FIFO, XF_DETACH, XF_COP_YIELD, XF_USB_FLUSH, XF_USB_PRIME, XF_OPEN, XF_COP_PUBLISH, XF_AUDIO_STALL, XF_RUNAWAY_SKIP, XF_ABORT
+    XF_FALLBACK, XF_FIFO, XF_DETACH, XF_COP_YIELD, XF_USB_FLUSH, XF_USB_PRIME, XF_OPEN, XF_COP_PUBLISH, XF_AUDIO_STALL, XF_RUNAWAY_SKIP, XF_ABORT, XF_ACCOUNT
 };
 #define XF2_FAULT_TAG 0x5846e000u
 static volatile uint32_t g_xf2_open_at, g_xf2_opening;
@@ -48,6 +48,7 @@ static uint8_t g_xf2_adv_n;
 static volatile uint8_t *volatile g_audio_engine;
 static volatile uint32_t g_audio_since;
 static void __attribute__((target("thumb"))) xf2_audio_watch(uint32_t now);
+static void __attribute__((target("thumb"),noinline)) xf2_check_account(void);
 
 static void xf2_watch_stop(void) {
     XF2_WATCH_LIVE=0;
@@ -139,6 +140,7 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
         else if(now-g_xf2_usb_at>XF2_STALL_US)xf2_trip(XF_USB);
     }
     xf2_audio_watch(now);
+    if(g_xf2_active && !g_xf2_disarming)xf2_check_account();
     if(g_xf2_stock_loop) {
         uint8_t state=g_xf2_stock_loop[0x2994];
         if(state==1 || state==2)g_xf2_worker_at=now;

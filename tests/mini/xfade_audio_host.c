@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "../../firmware/mini/patch/xfade_policy_host.h"
@@ -44,6 +45,7 @@ static void schedule(unsigned trial,int late) {
             uint32_t n=xf_audio_render(&s,arena,out,1u+rnd()%1024u);
             if(n)heard+=n;
         }
+        assert(xf_audio_account_ok(&s));
         assert(xf_audio_used(&s)<=XF_AUDIO_CAP);
     }
     assert(producer==3);
@@ -142,5 +144,16 @@ int main(void) {
     assert(xf_audio_session(3,1,0,0,1)==0);
     assert(xf_audio_session(0,0,1,1,1)==0);
     assert(xf_audio_session(0,1,1,0,1)==1);
+    /* Producer and consumer counters must sit on disjoint 32-byte cache lines. */
+    assert(offsetof(xf_audio_source,published)/32u != offsetof(xf_audio_source,consumed)/32u);
+    assert(offsetof(xf_audio,writer)/32u != offsetof(xf_audio,reader)/32u);
+    /* Invariant guard rejects underflow, overshoot, and invalid writer-reader delta. */
+    xf_audio_init(&s,1);assert(xf_audio_account_ok(&s));
+    assert(xf_audio_begin(&s,4096,44100,32768,0,0));
+    s.sources[0].published=4032;s.sources[0].consumed=4032;
+    assert(xf_audio_account_ok(&s) && xf_audio_used(&s)==0);
+    s.sources[0].consumed=4032+1024;assert(!xf_audio_account_ok(&s));
+    s.sources[0].consumed=0;s.sources[0].published=5000;assert(!xf_audio_account_ok(&s));
+    s.sources[0].published=4032;s.reader=2;assert(!xf_audio_account_ok(&s));
     puts("AUDIO PASS: 128 schedules, 3-source chaining, exact fades, late B hold, gain from sample zero, wrap/backpressure, pause, fenced cancellation");
 }

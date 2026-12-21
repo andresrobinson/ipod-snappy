@@ -730,12 +730,12 @@ def song_prime_and_recovery():
     gxf2 = sym['g_xf2']
     put(gxf2 + 0x00, 1)           # sources[0].id
     put(gxf2 + 0x08, primed)      # sources[0].published
-    put(gxf2 + 0x0c, primed)      # sources[0].consumed (gap: n == 0)
-    put(gxf2 + 0x10, samples_f)   # sources[0].end = 8483516
-    put(gxf2 + 0x14, 44100)       # sources[0].rate
-    put(gxf2 + 0x88, 1)           # writer
-    put(gxf2 + 0x8c, 0)           # reader
-    put(gxf2 + 0xa4, 1)           # started = 1
+    put(gxf2 + 0x0c, samples_f)   # sources[0].end = 8483516
+    put(gxf2 + 0x10, 44100)       # sources[0].rate
+    put(gxf2 + 0x40, primed)      # sources[0].consumed (gap: n == 0)
+    put(gxf2 + 0xc0, 1)           # writer
+    put(gxf2 + 0xe0, 0)           # reader
+    put(gxf2 + 0xe8, 1)           # started = 1
     put(engine + 0x2e08, primed)  # 68 ms
     put(sym['g_xf2_worker_at'], start)
     put(sym['g_xf2_decode_at'], start)
@@ -904,7 +904,7 @@ def song_prime_and_recovery():
             wakes_seen += 1
             # Check whether the spool actually has audio available when woken.
             pub = read(sym['g_xf2'] + 0x08)
-            con = read(sym['g_xf2'] + 0x0c)
+            con = read(sym['g_xf2'] + 0x40)
             if pub <= con:
                 spurious_wakes += 1
             if not lost_wake_injected:
@@ -1547,6 +1547,315 @@ def diag_snapshot_readonly():
     print('PASS XF2D read-only diagnostic snapshot (idle + open + stalled, zero mutations)')
 
 
+def accounting_real_song_start_seek_and_guard():
+    # REPO-033: Verify real-song 0x233a72d0 start (past the 91 ms / 4032-sample
+    # point), mid-song seek, >10 s continuous production with used >= 0 at every
+    # step, cache flushes on publish/render/cancel, and 0x1A (XF_ACCOUNT) REBT
+    # guard when the invariant is broken while armed.
+    assert (sym['g_xf2'] & 31) == 0, f'g_xf2 not 32-byte aligned: {hex(sym["g_xf2"])}'
+    reload_os(0)
+    cpu.mem_write(0x40008000, image[0x338bb8:0x33d244])
+    for addr in (0x3f4c4, 0xa693c, 0x45d80, 0x112544, 0x114d3c, 0x11a280,
+                 0xe44fc, 0xe5734, 0xf5078, 0xf4668, 0x9a908, 0x7727c,
+                 0x14ddc0, 0x156fa0, 0x10ab08, 0x11a474, 0x1456b4,
+                 0x12a34c, 0x123dc8, 0x1238d0, 0xd56b8, 0x20c88, 0x20c90,
+                 0x14e8b8, 0x109f8c, 0x143c80,
+                 0x4001da50, 0x4001b4f0, 0x4001b400, 0x4001b408, 0x4001b410,
+                 0x4001b4bc, 0x4001b5b4):
+        put(addr, 0xe12fff1e)
+    cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+    cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+    cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))
+    cpu.mem_write(0x10ca64, struct.pack('<II', 0xe1a00003, 0xe12fff1e))
+    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_enabled'], 1)
+    put(sym['g_xf2_policy'], 1)
+    put(sym['g_xf2_sc'], 0)
+    put(sym['g_xf2_stock_track'], 0)
+    put(sym['g_xf2_active'], 0)
+    put(sym['g_xf2_busy'], 0)
+    put(sym['g_xf2_sleeping'], 0)
+    put(sym['g_xf2_polling'], 0)
+    put(sym['g_xf2_opening'], 0)
+    put(sym['g_xf2_disarming'], 0)
+    put(sym['g_xf2_need_handback'], 0)
+    put(sym['g_has_next_track'], 0)
+    put(sym['g_seamless_active'], 0)
+    put(sym['g_ring_wr'], 0)
+    put(sym['g_ring_rd'], 0)
+    put(sym['g_fifo_len'], 0)
+    put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_scratch_buf'], 0x14100000)
+    put(sym['g_fifo_buf'], 0x14020000)
+
+    now_us = 20_000_000
+    put(timer, now_us - 50000)
+    put(0x60004000, 1)
+    put(0x60004020, 1)
+    put(0x6000402c, 0)
+    put(0x60005000, 0x80000000)
+    put(0x60000000, 0x55)
+    put(0x642b8, 0xe12fff1e)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    put(timer, now_us)
+    assert read(watch) == 1
+
+    engine, queue, pool, codec = 0x520000, 0x530000, 0x540000, 0x560000
+    cpu.mem_write(engine, bytes(0x9200))
+    cpu.mem_write(queue, bytes(0x2100))
+    cpu.mem_write(pool, bytes(0x100))
+    cpu.mem_write(codec, bytes(0x3000))
+
+    pregap_f, samples_f = 2112, 8483516
+    mhit_buf, path_buf, track_obj = 0x506000, 0x507000, 0x505000
+    h_f = bytearray(0xf4)
+    h_f[0:4] = b'mhit'
+    struct.pack_into('<I', h_f, 0xb8, pregap_f)
+    struct.pack_into('<I', h_f, 0xbc, samples_f)
+    loc_str = ':iPod_Control:Music:F12:REPO033.m4a'
+    loc_bytes = loc_str.encode('ascii') + b'\x00'
+    cpu.mem_write(mhit_buf, bytes(h_f))
+    cpu.reg_write(UC_ARM_REG_R2, len(h_f))
+    call(sym['hook_mhit_parsed'], stop, mhit_buf, len(h_f))
+    cpu.mem_write(path_buf, loc_bytes)
+    cpu.reg_write(UC_ARM_REG_R2, len(loc_str))
+    call(sym['hook_location_parsed'], stop, track_obj, path_buf)
+    cpu.mem_write(path_buf, loc_bytes)
+    put(path_buf + 0x10c, 101)
+    cpu.reg_write(UC_ARM_REG_R2, 255)
+    call(sym['hook_mfil_queue'], stop, path_buf, path_buf + 0x200)
+    cpu.mem_write(engine + 0x1740, b'101.m4a\x00')
+
+    put(engine + 0x2e40, 44100)
+    cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+    put(engine + 0x2e80, queue)
+    put(engine + 0x90c8, 4096)
+    put(engine + 0x1310, 1)
+    put(queue + 0x18, 1)
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    cpu.mem_write(queue + 0x94, bytes([2, 16]))
+    put(0x144b1948, 4096)
+    put(0x144b194c, 4096)
+    put(pool + 0x2c, 8192)
+
+    box, ring_buf = queue + 0x1f7c, 0x572000
+    ev_obj, ev_vt, ev_sig, ev_wait = 0x570000, 0x570010, 0x570100, 0x570104
+    for i in range(16):
+        put(ring_buf + i * 16, sym['xf2_notice'])
+        put(ring_buf + i * 16 + 4, 0)
+    put(box, ev_obj)
+    put(box + 0x30, ring_buf)
+    put(box + 0x34, 16)
+    put(box + 0x38, 16)
+    put(box + 0x3c, 0)
+    put(box + 0x40, 0)
+    put(box + 0x44, 1)
+    put(ev_obj, ev_vt)
+    put(ev_vt + 0, ev_sig - ev_vt)
+    put(ev_vt + 4, ev_wait - ev_vt)
+    put(ev_sig, 0xe12fff1e)
+    put(ev_wait, 0xe12fff1e)
+
+    aac_vt = 0x2398c
+    put(codec, aac_vt)
+    put(codec + 0x2d14, 0)
+    obj = read(0x1dc98)
+    put(obj + 8, 0)
+    fn_decode = aac_vt + read(aac_vt + 0x0c)
+    fn_eof = aac_vt + read(aac_vt + 0x14)
+    fn_fbytes = aac_vt + read(aac_vt + 0x20)
+    cpu.mem_write(fn_decode, struct.pack('<II', 0xe3a00001, 0xe12fff1e))
+    cpu.mem_write(fn_eof, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
+    cpu.mem_write(fn_fbytes, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
+    cpu.ctl_flush_tb()
+
+    put(timer, now_us)
+    put(sym['g_xf2_tick'], now_us)
+    put(sym['g_xf2_ui_at'], now_us)
+    put(0x60000000, 0x55)
+
+    worker_sleeping = False
+    event_pending = False
+    pool_used = 0
+    dma_started = False
+    dma_next_retire_us = 0
+    decode_ready_us = None
+    slots_committed = 0
+    slots_retired = 0
+    cache_flushes = 0
+    seek_requested = False
+    seek_done = False
+    passed_91ms = False
+    min_used = 0xffffffff
+    max_used = 0
+    last_irq_us = now_us
+    yield_reason = None
+
+    def sim_hook(uc, addr, size, user_data):
+        nonlocal worker_sleeping, event_pending, pool_used, dma_started
+        nonlocal dma_next_retire_us, decode_ready_us, yield_reason
+        nonlocal slots_committed, cache_flushes, seek_requested, seek_done
+        if addr == 0x642b8:
+            cache_flushes += 1
+        elif addr == ev_sig:
+            event_pending = True
+            worker_sleeping = False
+        elif addr == ev_wait:
+            if event_pending:
+                event_pending = False
+            else:
+                worker_sleeping = True
+                yield_reason = 'wait'
+                uc.emu_stop()
+        elif addr == 0x4001b410:
+            yield_reason = 'yield'
+            uc.emu_stop()
+        elif addr == 0x4001da50:
+            out_ptr = uc.reg_read(UC_ARM_REG_R1)
+            put(out_ptr, 0x580000 + (pool_used & 31) * 4096 if pool_used < 32 else 0)
+        elif addr == 0x4001b4f0:
+            pool_used += 1
+            slots_committed += 1
+        elif addr == 0x20c88:
+            put(uc.reg_read(UC_ARM_REG_R1), 0x580000)
+        elif addr == 0x4001b400:
+            dma_started = True
+            dma_next_retire_us = now_us + 23220
+        elif addr == fn_decode:
+            decode_ready_us = now_us + 3000
+        elif addr == 0x4001b5b4:
+            if seek_requested and not seek_done:
+                seek_done = True
+                cpu.mem_write(engine + 0x1314, bytes([5]))  # seek msg 5
+                put(engine + 0x131c, 20000)                 # seek to 20.0 s
+                put(codec + 0x2cd4, (20000 * 44100) // (1000 * 1024))
+                put(engine + 0x1310, 1)
+                uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0xf74:
+            yield_reason = 'rebt'
+            uc.emu_stop()
+
+    hooks = [cpu.hook_add(UC_HOOK_CODE, sim_hook, begin=a, end=a)
+             for a in (0x642b8, ev_sig, ev_wait, 0x4001b410, 0x4001da50,
+                       0x4001b4f0, 0x20c88, 0x4001b400, fn_decode, 0x4001b5b4, 0xf74)]
+    try:
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec)]:
+            cpu.reg_write(reg, val)
+        prod_ctx, prod_pc = cpu.context_save(), sym['hook_decode_loop']
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe80000),
+                         (UC_ARM_REG_LR, stop), (UC_ARM_REG_R4, queue)]:
+            cpu.reg_write(reg, val)
+        work_ctx, work_pc = cpu.context_save(), 0x151324
+
+        def pc_thumb():
+            pc = cpu.reg_read(UC_ARM_REG_PC)
+            return pc | 1 if (cpu.reg_read(UC_ARM_REG_CPSR) & 0x20) else pc
+
+        gxf2 = sym['g_xf2']
+        sim_start = now_us
+        while now_us - sim_start < 10_500_000:
+            put(timer, now_us)
+            if decode_ready_us is not None and now_us >= decode_ready_us:
+                decode_ready_us = None
+                put(0x60000000, 0x55)  # AAC decode on CPU (matches real Mini cop2_wrong_core)
+                call(0x110778, stop, obj, 2)
+            if dma_started and now_us >= dma_next_retire_us:
+                if pool_used > 0:
+                    pool_used -= 1
+                    slots_retired += 1
+                dma_next_retire_us += 23220
+            # Trigger seek at t = 2.0 s (well after the 91 ms point)
+            if not seek_requested and now_us - sim_start >= 2_000_000:
+                seek_requested = True
+                put(engine + 0x1310, 0)
+            if not worker_sleeping:
+                cpu.context_restore(work_ctx)
+                yield_reason = None
+                cpu.emu_start(work_pc, stop, count=200000)
+                work_pc = cpu.reg_read(UC_ARM_REG_LR) if yield_reason in ('yield', 'wait') else pc_thumb()
+                work_ctx = cpu.context_save()
+                assert yield_reason != 'rebt', f'unexpected worker REBT cause={read(0x4001ff34)&0xff}'
+            cpu.context_restore(prod_ctx)
+            yield_reason = None
+            cpu.emu_start(prod_pc, stop, count=200000)
+            prod_pc = cpu.reg_read(UC_ARM_REG_LR) if yield_reason == 'yield' else pc_thumb()
+            prod_ctx = cpu.context_save()
+            assert yield_reason != 'rebt', f'unexpected producer REBT cause={read(0x4001ff34)&0xff}'
+
+            # Check accounting invariant at every 1 ms step
+            wr = read(gxf2 + 0xc0)
+            rd = read(gxf2 + 0xe0)
+            active = (wr - rd) & 0xffffffff
+            assert active <= 2, f'invalid writer-reader delta: wr={wr} rd={rd}'
+            if active > 0:
+                a_off = gxf2 + (rd & 1) * 0x60
+                pub = read(a_off + 0x08)
+                end = read(a_off + 0x0c)
+                con = read(a_off + 0x40)
+                assert con <= pub <= end, f'accounting broken: con={con} pub={pub} end={end}'
+                used = pub - con
+                if active > 1:
+                    b_off = gxf2 + ((rd + 1) & 1) * 0x60
+                    used += read(b_off + 0x08)
+                assert 0 <= used <= 300000, f'used out of range: {used}'
+                if used < min_used:
+                    min_used = used
+                if used > max_used:
+                    max_used = used
+                if not seek_done and con >= 4032 and slots_committed >= 4:
+                    passed_91ms = True
+
+            now_us += 1000
+            if now_us - last_irq_us >= 50000:
+                last_irq_us = now_us
+                put(timer, now_us)
+                put(sym['g_xf2_ui_at'], now_us)
+                yield_reason = None
+                for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+                    cpu.reg_write(reg, val)
+                cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+                assert yield_reason != 'rebt', f'unexpected IRQ REBT cause={read(0x4001ff34)&0xff}'
+    finally:
+        for hh in hooks:
+            cpu.hook_del(hh)
+
+    samples_out = read(engine + 0x2e08)
+    frames_dec = read(sym['g_xf2_prod_diag'])
+    assert passed_91ms, 'did not pass 91 ms (4032-sample) start point'
+    assert seek_done, 'mid-song seek did not execute'
+    assert samples_out >= 10 * 44100, f'audio did not advance past 10 s: {samples_out}'
+    assert frames_dec > 440, f'producer did not continue past 10 s: frames={frames_dec}'
+    assert min_used == 0 or min_used < 300000
+    assert cache_flushes >= 100, f'expected cache flushes on publish/render/cancel, got {cache_flushes}'
+
+    # Verify XF_ACCOUNT (0x1A = 26) REBT guard when invariant breaks while armed
+    put(0x4001ff34, 0)
+    a_off = sym['g_xf2'] + (read(sym['g_xf2'] + 0xe0) & 1) * 0x60
+    pub_now = read(a_off + 0x08)
+    put(a_off + 0x40, pub_now + 1024)  # inject consumed > published underflow
+    put(timer, now_us + 60000)
+    put(sym['g_xf2_ui_at'], now_us + 60000)
+    rebt_hit = False
+    def rebt_hook(uc, addr, size, user_data):
+        nonlocal rebt_hit
+        rebt_hit = True
+        uc.emu_stop()
+    rh = cpu.hook_add(UC_HOOK_CODE, rebt_hook, begin=0xf74, end=0xf74)
+    try:
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+            cpu.reg_write(reg, val)
+        cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+    finally:
+        cpu.hook_del(rh)
+    assert rebt_hit, 'broken accounting invariant did not trip REBT'
+    assert read(0x4001ff34) == 0x5846e01a, f'expected XF_ACCOUNT (0x5846e01a), got {hex(read(0x4001ff34))}'
+    print(f'PASS real-song start (91 ms) + seek + >10 s ({frames_dec} frames, {samples_out} samples, used=[{min_used},{max_used}]) + 0x1A XF_ACCOUNT REBT guard')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -1558,3 +1867,4 @@ if not baseline:
     song_prime_and_recovery()
     dsar_handback_real_song()
     diag_snapshot_readonly()
+    accounting_real_song_start_seek_and_guard()
