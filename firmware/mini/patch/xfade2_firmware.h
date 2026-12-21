@@ -72,6 +72,9 @@ static void __attribute__((target("arm"),noinline)) xf2_os_sleep_1tick(int idle_
     } else {
         IRAM_YIELD();
     }
+    /* Both callees return with LDM/MOV pc, which cannot enter Thumb state.
+     * Keep this ARM frame: a tail call would hand them the Thumb caller's LR. */
+    __asm__ volatile("" ::: "memory");
 }
 static void __attribute__((target("thumb"),noinline)) xf2_wait_sleep(uint32_t loop_id) {
     XF2_PD.spin_loop_id = loop_id;
