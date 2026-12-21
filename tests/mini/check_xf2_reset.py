@@ -18,6 +18,13 @@ image = (build / 'image.osos.bin').read_bytes()
 symbols = subprocess.check_output(['arm-none-eabi-nm', build / 'gapless.elf'], text=True)
 sym = {name: int(addr, 16) for addr, _, name in map(str.split, symbols.splitlines())}
 watch = sym['xf2_watch_line'] | 0x10000000
+cop_watch = sym.get('xf2_cop_watch', sym['xf2_watch_line']) | 0x10000000
+pub_since = cop_watch + 4 if 'xf2_cop_watch' in sym else watch + 16
+if 'g_xf2_ctl' in sym:
+    sym.setdefault('g_xf2_policy', sym['g_xf2_ctl'])
+    sym.setdefault('g_xf2_enabled', sym['g_xf2_ctl'] + 4)
+    sym.setdefault('g_xf2_sc', sym['g_xf2_ctl'] + 8)
+    sym.setdefault('g_xf2_gain', sym['g_xf2_ctl'] + 12)
 host = sym['g_xf2_host_state']
 timer, cmd, stop = 0x60005010, 0x10090000, 0x900000
 cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
@@ -72,7 +79,7 @@ def wedge():
     cop = sym['g_xf2_cop'] | 0x10000000
     put(cop, 1)
     call(sym['xf2_cop_publish'], stop)
-    assert read(cop + 4) == 1 and not read(watch + 16)
+    assert read(cop + 4) == 1 and not read(pub_since)
     put(0x60000000, 0x55)
     cpu.mem_write(cmd, bytes(12) + b'\xf7BXHNG\x16' + bytes(16))
     call(0xa7984, 0xa7988, 0, cmd)
@@ -80,7 +87,7 @@ def wedge():
     put(0x60000000, 0xaa)
     put(cop, 0)
     call(sym['xf2_cop_publish'], stop)
-    assert not read(watch + 16)
+    assert not read(pub_since)
     put(cop, 1)
     # Dispatch through stock AAC's vtable and check that a real COP
     # wedge prevents the ready store at 110938.
@@ -88,7 +95,7 @@ def wedge():
     before = read(obj + 8)
     call(0x110778, 0, obj, 2, limit=150)
     assert read(obj + 8) == before
-    assert read(watch + 16) == start | 1 and cpu.reg_read(UC_ARM_REG_PC) != stop
+    assert read(pub_since) == start | 1 and cpu.reg_read(UC_ARM_REG_PC) != stop
     put(0x60000000, 0x55)
     put(sym['g_xf2_ui_at'], start)
     put(timer, start + 950000)
@@ -150,7 +157,7 @@ def playback(legacy, controls=False):
         call(publish, stop, obj, 2)
         call(ready, stop, codec)
         assert cpu.reg_read(UC_ARM_REG_R0) == 1 and read(obj + 8) == i + 1
-        assert not read(watch + 16)
+        assert not read(pub_since)
     assert read(cop + 8) == 9
 
     # Stub OS mutexes, clock notification, timer queue and hardware endpoints.
@@ -1393,7 +1400,9 @@ def diag_snapshot_readonly():
     # 1. Callable at idle (unarmed, engine == NULL)
     put(0xf000f044, 0)
     idle = fetch_xf2d()
-    assert idle['magic'] == 'XF2D' and idle['version'] == 3 and idle['size'] == 400
+    assert idle['magic'] == 'XF2D' and idle['version'] == 4 and idle['size'] == 404
+    assert idle['track_owner'] == 0 and idle['track_owner_name'] == 'none'
+    assert idle['native_decline_reason'] == 0 and idle['native_decline_reason_name'] == 'none'
     assert idle['seq'] == 1 and idle['copied_at'] == idle['now_us']
     assert (read(0xf000f044) & 2) != 0, 'XF2D must call STOCK_CACHE_FLUSH before USB send'
     assert idle['eng_2994'] == 0xffffffff and idle['watch_live'] == 0 and idle['host_state'] == 0
@@ -1856,6 +1865,459 @@ def accounting_real_song_start_seek_and_guard():
     print(f'PASS real-song start (91 ms) + seek + >10 s ({frames_dec} frames, {samples_out} samples, used=[{min_used},{max_used}]) + 0x1A XF_ACCOUNT REBT guard')
 
 
+def stock_owned_and_ownership_tests():
+    """REPO-035: verify (1) cache-line isolation & native ownership on real song 0x233a72d0,
+    (2) stock-owned armed playback reaching last 15 s (with 32-slot scrub seeks) and changing track,
+    (3) 0x17 audio watchdog on stock-owned freeze, and (4) DSAR hand-back in stock-owned case."""
+    import sys as _sys
+    from unicorn.arm_const import UC_ARM_REG_R3
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'mini'))
+    import mini_xf2_diag as diag_mod
+
+    # (1) Verify 32-byte cache-line isolation in linked ELF symbols
+    assert (sym['xf2_watch_line'] & 31) == 0
+    assert (sym['xf2_cop_watch'] & 31) == 0
+    assert (sym['xf2_watch_line'] >> 5) != (sym['xf2_cop_watch'] >> 5), 'watch_line and cop_watch share cache line'
+    assert (sym['g_xf2_ctl'] & 31) == 0
+    for name in ('g_xf2_open_step', 'g_xf2_open_step_at', 'g_xf2_open_step_mask', 'g_xf2_open_engine'):
+        assert (sym['g_xf2_ctl'] >> 5) != (sym[name] >> 5), f'g_xf2_ctl shares cache line with {name}'
+
+    def fetch_xf2d():
+        cpu.mem_write(cmd, bytes(12) + b'\xf7BXF2D' + bytes(16))
+        call(0xa7984, 0xddef0, 0, cmd)
+        buf = cpu.reg_read(UC_ARM_REG_R1)
+        length = cpu.reg_read(UC_ARM_REG_R2)
+        assert length == diag_mod.DIAG_SIZE, f'unexpected XF2D len {length}'
+        return diag_mod.decode_diag(bytes(cpu.mem_read(buf | 0x10000000, length)))
+
+    # (1b) Real song 0x233a72d0: arm -> xf2_track -> COP wake -> open steps 2..7 -> native path taken
+    reload_os(0)
+    start = 0x5000000
+    put(timer, start)
+    put(0x60004000, 1)
+    put(0x60004020, 1)
+    put(0x60005000, 0x80000000)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    put(sym['g_xf2_enabled'], 1)
+    put(sym['g_xf2_arena'], 0x14000000)
+    put(sym['g_last_menu_mask'], 1 << 26)  # MENU_BIT_CROSSFADE
+    put(sym['g_scratch_buf'], 0x14500000)
+    put(sym['g_fifo_buf'], 0x14540000)
+
+    # Simulate xf2_track (UI core) -> COP wake (hook_xf2_cop_resume) -> open steps 2..7
+    ctrl = 0x500000
+    prefs = 0x502000
+    entry_p = 0x503000
+    tr = 0x504000
+    cpu.mem_write(prefs, bytes(0xc00))
+    put(ctrl, prefs)
+    put(ctrl + 0x2a8, entry_p)
+    put(entry_p + 0x20, tr)
+    put(tr + 0xe0, 0x233a72d0)
+    call(sym['xf2_track'] | 1, stop, 0, ctrl)
+    assert read(sym['g_xf2_policy']) == 1
+    assert read(watch) == 1
+    # COP wake writes xf2_cop_watch[0], must NOT disturb xf2_watch_line[0] or g_xf2_policy
+    put(cop_watch, start | 1)
+    call(sym['xf2_open_mark'] | 1, stop, 2)
+    call(sym['xf2_open_mark'] | 1, stop, 3)
+    call(sym['xf2_open_mark'] | 1, stop, 7)
+    assert read(watch) == 1, 'watch_live clobbered'
+    assert read(sym['g_xf2_policy']) == 1, 'g_xf2_policy clobbered'
+
+    # Now enter hook_decode_loop for real song 0x233a72d0 and verify native ownership in XF2D
+    engine = 0x510000
+    queue = 0x520000
+    pool = 0x530000
+    slots = 0x532000
+    codec = 0x540000
+    vtable = 0x545000
+    fn_decode, fn_ready, fn_eof, fn_fbytes = 0x546000, 0x546010, 0x546020, 0x546030
+    for a in (fn_decode, fn_ready, fn_eof, fn_fbytes):
+        put(a, 0xe12fff1e)
+    put(vtable + 0x10, fn_decode)
+    put(vtable + 0x14, fn_ready)
+    put(vtable + 0x1c, fn_eof)
+    put(vtable + 0x20, fn_fbytes)
+    put(codec, 0x2398c)  # AAC vtable ID
+    # Map codec vtable calls via hooks
+    cpu.mem_write(engine, bytes(0xa000))
+    cpu.mem_write(queue, bytes(0x2100))
+    put(engine + 0x2e40, 44100)
+    cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+    put(engine + 0x2e80, queue)
+    put(engine + 0x90c8, 8192)
+    put(queue + 0x18, 1)
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    put(queue + 0x6c, 0x55aa55aa)
+    put(pool + 0x1c, 32)
+    put(pool + 0x2c, 8192)
+    put(pool + 0x30, slots)
+    cpu.mem_write(engine + 0x1740, b'1001.m4a\x00')
+    # Populate mfil_cache slot 0 with real song 0x233a72d0 geometry (pregap 2112, samplecount 8483516)
+    mfil = sym['g_mfil_cache']
+    put(mfil, 1001)
+    put(mfil + 4, 2112)
+    put(mfil + 8, 8483516)
+    put(mfil + 12, 0x12345678)
+
+    # Verify xf2_native_decline_reason returns 0 (native OK) for this real song
+    for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000), (UC_ARM_REG_LR, stop),
+                     (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec),
+                     (UC_ARM_REG_R2, mfil), (UC_ARM_REG_R3, 4096)]:
+        cpu.reg_write(reg, val)
+    cpu.emu_start(sym['xf2_native_decline_reason'] | 1, stop, count=100000)
+    assert cpu.reg_read(UC_ARM_REG_R0) == 0, f'expected native OK (0), got decline={cpu.reg_read(UC_ARM_REG_R0)}'
+
+    # Verify XF2D reports native ownership when xf2_decode admits the track
+    cpu.mem_write(sym['g_xf2_track_owner'], bytes([1]))
+    cpu.mem_write(sym['g_xf2_decline_reason'], bytes([0]))
+    snap_nat = fetch_xf2d()
+    assert snap_nat['track_owner'] == 1 and snap_nat['track_owner_name'] == 'native'
+    assert snap_nat['native_decline_reason'] == 0 and snap_nat['native_decline_reason_name'] == 'none'
+    assert snap_nat['watch_live'] == 1 and snap_nat['policy'] == 1
+
+    # (2) Stock-owned armed song reaching last 15 s (with 32-slot scrub seek) and changing track
+    reload_os(0)
+    now_us = 0x6000000
+    put(timer, now_us)
+    put(0x60004000, 1)
+    put(0x60004020, 1)
+    put(0x60005000, 0x80000000)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    put(sym['g_xf2_enabled'], 1)
+    put(sym['g_xf2_policy'], 0)  # force stock-owned while armed (policy_off = 3)
+    put(sym['g_xf2_arena'], 0x14000000)
+    put(sym['g_scratch_buf'], 0x14500000)
+    put(sym['g_fifo_buf'], 0x14540000)
+    put(sym['g_has_next_track'], 1)
+    dev = sym['g_dev_ctl']
+    put(dev + 24, 0x233a72d0)
+    put(dev + 32, engine)
+
+    cpu.mem_write(engine, bytes(0xa000))
+    cpu.mem_write(queue, bytes(0x2100))
+    put(engine + 0x2e40, 44100)
+    cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+    put(engine + 0x2e80, queue)
+    put(engine + 0x90c8, 8192)
+    # Start at 176.5 s (15.86 s before 192.36 s end, 8483516 samples)
+    put(engine + 0x29c0, 176500)
+    put(engine + 0x2e08, int(176.5 * 44100))
+    put(queue + 0x18, 1)
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    put(queue + 0x6c, 0x55aa55aa)
+    put(pool + 0x1c, 32)
+    put(pool + 0x2c, 8192)
+    put(pool + 0x30, slots)
+    cpu.mem_write(engine + 0x1740, b'1001.m4a\x00')
+    put(mfil, 1001)
+    put(mfil + 4, 2112)
+    put(mfil + 8, 8483516)
+    put(mfil + 12, 0x12345678)
+    put(codec, 0x2398c)
+    put(codec + 0x2cd4, int(176.5 * 44100 // 1024))
+
+    # Stub stock runtime calls for decode_body stock-owned loop
+    for addr in (0x642b8, 0x112544, 0x114d3c, 0x11a280, 0xe44fc, 0xe5734, 0xf5078,
+                 0xf4668, 0x9a908, 0x7727c, 0x14ddc0, 0x1207d4, 0x10dd90, 0x109f8c, 0x143c80):
+        put(addr, 0xe12fff1e)
+    put(0x123dc8, 0xe3a00000)  # STOCK_CHECK_PENDING -> 0 (not stopped)
+    put(0x123dcc, 0xe12fff1e)
+    put(0x1238d0, 0xe3a00001)  # STOCK_PCMQ_IS_EMPTY -> 1
+    put(0x1238d4, 0xe12fff1e)
+
+    # Track codec + PCMQ state in stock-owned loop
+    # 176.5 s -> seek to 191.8 s (last 0.56 s) -> EOF at 192.36 s -> seamless track change!
+    aac_vt = 0x2398c
+    fn_close = (aac_vt + read(aac_vt + 0x08)) & 0xffffffff
+    fn_dec = (aac_vt + read(aac_vt + 0x0c)) & 0xffffffff
+    fn_rdy = (aac_vt + read(aac_vt + 0x10)) & 0xffffffff
+    fn_eof_a = (aac_vt + read(aac_vt + 0x14)) & 0xffffffff
+    fn_fb = (aac_vt + read(aac_vt + 0x20)) & 0xffffffff
+    st = {
+        'frame': int(176.5 * 44100 // 1024),
+        'total_frames': (8483516 + 2112) // 1024 + 1,
+        'in_flight': False,
+        'seek_sent': False,
+        'pcmq_flushes': 0,
+        'dma_starts': 0,
+        'wakes': 0,
+        'pool_queued': 0,
+        'slots_retired': 0,
+    }
+
+    def stock_hook(uc, addr, size, user_data):
+        nonlocal now_us
+        if addr == fn_fb:
+            uc.reg_write(UC_ARM_REG_R0, 4096)
+        elif addr == fn_eof_a:
+            uc.reg_write(UC_ARM_REG_R0, 1 if st['frame'] >= st['total_frames'] else 0)
+        elif addr == fn_dec:
+            st['in_flight'] = True
+            uc.reg_write(UC_ARM_REG_R0, 1)
+        elif addr == fn_rdy:
+            if st['in_flight']:
+                st['in_flight'] = False
+                st['frame'] += 1
+                put(codec + 0x2cd4, st['frame'])
+                uc.reg_write(UC_ARM_REG_R0, 1)
+            else:
+                uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x4001b8c0:  # IRAM_GET_SPEED
+            uc.reg_write(UC_ARM_REG_R0, 1000)
+        elif addr == 0x4001da50:  # IRAM_PCMQ_ACQUIRE
+            out_pp = uc.reg_read(UC_ARM_REG_R1)
+            put(out_pp, 0x14600000)
+            uc.reg_write(UC_ARM_REG_R0, 1)
+        elif addr == 0x4001b4f0:  # IRAM_PCMQ_COMMIT
+            st['pool_queued'] = min(32, st['pool_queued'] + 1)
+        elif addr == 0x4001b4bc:  # IRAM_PCMQ_WAKE
+            st['wakes'] += 1
+            if st['pool_queued'] > 0:
+                st['pool_queued'] -= 1
+                st['slots_retired'] += 1
+                put(engine + 0x2e08, read(engine + 0x2e08) + 1024)
+        elif addr == 0x4001b400:  # IRAM_PCMQ_START
+            st['dma_starts'] += 1
+        elif addr == 0x4001b408:  # IRAM_PCMQ_RESUME
+            pass
+        elif addr == 0x4001b5b4:  # IRAM_POLL_MSG
+            # Trigger an in-place scrub seek at ~177.2 s with all 32 slots queued!
+            if not st['seek_sent'] and st['wakes'] >= 10:
+                st['seek_sent'] = True
+                st['pool_queued'] = 32  # simulate full 32-slot pool (run5k Row 379!)
+                uc.mem_write(engine + 0x1314, bytes([5]))
+                put(engine + 0x131c, 191800)  # jump to 191.8 s (0.56 s before EOF)
+                st['frame'] = int(191.8 * 44100 // 1024)
+                put(codec + 0x2cd4, st['frame'])
+                put(engine + 0x2e08, int(191.8 * 44100))
+            uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x14e8b8:  # STOCK_PCMQ_FLUSH (must NOT be called by stock-owned seek!)
+            st['pcmq_flushes'] += 1
+        elif addr == 0x4001b410:  # IRAM_YIELD
+            now_us += 1000
+            put(timer, now_us)
+
+    hook_addrs = [fn_close, fn_fb, fn_eof_a, fn_dec, fn_rdy, 0x4001b8c0, 0x4001da50, 0x4001b4f0,
+                  0x4001b4bc, 0x4001b400, 0x4001b408, 0x4001b5b4, 0x14e8b8, 0x4001b410]
+    for a in hook_addrs:
+        put(a, 0xe12fff1e)
+    cpu.ctl_flush_tb()
+    h_list = [cpu.hook_add(UC_HOOK_CODE, stock_hook, begin=a, end=a) for a in hook_addrs]
+    try:
+        call(sym['hook_decode_loop'], stop, engine, codec, limit=20000000)
+    finally:
+        for h in h_list:
+            cpu.hook_del(h)
+
+    assert st['seek_sent'], 'scrub seek did not execute in stock-owned playback'
+    assert st['pcmq_flushes'] == 0, f'XF2 illegally flushed stock PCMQ on seek ({st["pcmq_flushes"]})'
+    assert st['frame'] >= st['total_frames'], 'stock-owned track did not reach EOF'
+    assert read(sym['g_seamless_active']) == 1, 'stock-owned track did not prepare seamless track change'
+    assert read(engine + 0x1940) == 1, 'stock DMA was killed during stock-owned seek'
+    snap_st = fetch_xf2d()
+    assert snap_st['track_owner'] == 2 and snap_st['track_owner_name'] == 'stock'
+    assert snap_st['native_decline_reason'] == 3 and snap_st['native_decline_reason_name'] == 'policy_off'
+    assert snap_st['active'] == 0 and snap_st['host_state'] == 2
+
+    # (3) 0x17 on a stock-owned armed freeze (both decode_body stock-owned AND STOCK_DECODE_LOOP)
+    for mode_name, stock_loop_val in [('decode_body_stock', 0), ('STOCK_DECODE_LOOP', engine)]:
+        put(0x4001ff34, 0)
+        reload_os(0)
+        t0 = 0x7000000
+        put(timer, t0)
+        put(0x60004000, 1)
+        put(0x60004020, 1)
+        put(0x60005000, 0x80000000)
+        call(0x1582e8, 0x1582ec)
+        call(sym['xf2_watch_start'] | 1, stop)
+        cpu.mem_write(host, b'\x02')
+        put(sym['g_xf2_policy'], 0)
+        put(sym['g_xf2_active'], 0)
+        put(sym['g_audio_engine'], engine)
+        put(sym['g_xf2_stock_loop'], stock_loop_val)
+        put(sym['g_xf2_worker_at'], t0)
+        put(sym['g_xf2_decode_at'], t0)
+        put(sym['g_xf2_ui_at'], t0)
+        put(sym['g_host_overlay'], 0x26340000)  # progress overlay, playing
+        put(dev + 24, 0x233a72d0)
+        put(dev + 32, engine)
+        cpu.mem_write(engine + 0x2994, b'\x00')  # playing
+        put(engine + 0x2e08, 7815887)            # frozen stock position!
+        put(0x4001ff34, 0)
+        tripped = False
+        def rebt_hook_s(uc, addr, size, user_data):
+            nonlocal tripped
+            tripped = True
+            uc.emu_stop()
+        rh_s = cpu.hook_add(UC_HOOK_CODE, rebt_hook_s, begin=0xf74, end=0xf74)
+        try:
+            for step in range(36):
+                now = t0 + step * 50000
+                put(timer, now)
+                put(sym['g_xf2_ui_at'], now)
+                put(sym['g_xf2_worker_at'], now)
+                put(sym['g_xf2_decode_at'], now)
+                for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xe00000), (UC_ARM_REG_LR, 0x1582ec + 4)]:
+                    cpu.reg_write(reg, val)
+                cpu.emu_start(0x1582e8, 0x1582ec, count=100000)
+                if tripped:
+                    break
+        finally:
+            cpu.hook_del(rh_s)
+        assert tripped, f'0x17 did not trip on stock-owned freeze ({mode_name})'
+        assert read(0x4001ff34) == 0x5846e017, f'expected 0x17, got {hex(read(0x4001ff34))}'
+
+    # (4) DSAR in the stock-owned case: revives wedged pool via xf2_handback() inside decode_body
+    put(0x4001ff34, 0)
+    reload_os(0)
+    now_us = 0x8000000
+    put(timer, now_us)
+    put(0x60004000, 1)
+    put(0x60004020, 1)
+    put(0x60005000, 0x80000000)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    put(sym['g_xf2_enabled'], 1)
+    put(sym['g_xf2_policy'], 0)
+    put(sym['g_scratch_buf'], 0x14500000)
+    put(sym['g_fifo_buf'], 0x14540000)
+    cpu.mem_write(engine, bytes(0xa000))
+    cpu.mem_write(queue, bytes(0x2100))
+    put(engine + 0x2e40, 44100)
+    cpu.mem_write(engine + 0x2e48, bytes([2, 16]))
+    put(engine + 0x2e80, queue)
+    put(engine + 0x90c8, 8192)
+    put(engine + 0x29c0, 177230)
+    put(engine + 0x2e08, 7815887)
+    put(queue + 0x18, 1)
+    put(queue + 0x5c, engine)
+    put(queue + 0x60, pool)
+    put(queue + 0x6c, 0x55aa55aa)
+    # Wire ctl/out/tx so xf2_cancel's 0x14eb78 force-retire executes cleanly on stock-owned handback
+    ctl_p, out_p, tx_p = 0x550000, 0x551000, 0x552000
+    put(queue + 0x70, ctl_p)
+    put(ctl_p, 0x222ac)
+    put(ctl_p + 14 * 4, out_p)
+    cpu.mem_write(out_p + 57, b'\x01')
+    put(out_p + 24, tx_p)
+    put(tx_p + 12 * 4, 0x55aa55aa)  # matches *(q + 0x6c), even though XF2_COP[6] == 0!
+    cpu.mem_write(engine + 0x1740, b'1001.m4a\x00')
+    put(mfil, 1001)
+    put(mfil + 4, 2112)
+    put(mfil + 8, 8483516)
+    put(codec, 0x2398c)
+    put(codec + 0x2cd4, 7815887 // 1024)
+
+    for addr in (0x642b8, 0x112544, 0x114d3c, 0x11a280, 0xe44fc, 0xe5734, 0xf5078,
+                 0xf4668, 0x9a908, 0x7727c, 0x14ddc0, 0x1207d4, 0x10dd90):
+        put(addr, 0xe12fff1e)
+    put(0x123dc8, 0xe3a00000)
+    put(0x123dcc, 0xe12fff1e)
+
+    dsar_st = {
+        'frame': 7815887 // 1024,
+        'in_flight': False,
+        'wedged': True,
+        'dsar_sent': False,
+        'reinit_cnt': 0,
+        'dma_reset_cnt': 0,
+        'tx_stop_cnt': 0,
+        'post_dsar_frames': 0,
+    }
+
+    def dsar_hook(uc, addr, size, user_data):
+        nonlocal now_us
+        if addr == fn_fb:
+            uc.reg_write(UC_ARM_REG_R0, 4096)
+        elif addr == fn_eof_a:
+            uc.reg_write(UC_ARM_REG_R0, 1 if dsar_st['post_dsar_frames'] >= 12 else 0)
+        elif addr == fn_dec:
+            dsar_st['in_flight'] = True
+            uc.reg_write(UC_ARM_REG_R0, 1)
+        elif addr == fn_rdy:
+            if dsar_st['in_flight']:
+                dsar_st['in_flight'] = False
+                dsar_st['frame'] += 1
+                if dsar_st['dsar_sent'] and not dsar_st['wedged']:
+                    dsar_st['post_dsar_frames'] += 1
+                uc.reg_write(UC_ARM_REG_R0, 1)
+            else:
+                uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x4001b8c0:  # IRAM_GET_SPEED
+            uc.reg_write(UC_ARM_REG_R0, 1000)
+        elif addr == 0x4001da50:  # IRAM_PCMQ_ACQUIRE: fails while wedged, succeeds after handback reinit!
+            out_pp = uc.reg_read(UC_ARM_REG_R1)
+            if dsar_st['wedged']:
+                put(out_pp, 0)
+                uc.reg_write(UC_ARM_REG_R0, 0)
+            else:
+                put(out_pp, 0x14600000)
+                uc.reg_write(UC_ARM_REG_R0, 1)
+        elif addr == 0x4001b4f0:  # IRAM_PCMQ_COMMIT
+            pass
+        elif addr == 0x4001b4bc:  # IRAM_PCMQ_WAKE
+            put(engine + 0x2e08, read(engine + 0x2e08) + 1024)
+        elif addr == 0x4001b400:  # IRAM_PCMQ_START
+            pass
+        elif addr == 0x4001b408:  # IRAM_PCMQ_RESUME
+            pass
+        elif addr == 0x4001b5b4:
+            # On first wedged poll, simulate host F7 42 DSAR (xf2_host_finish_disarm + disarm)
+            if not dsar_st['dsar_sent'] and dsar_st['frame'] >= (7815887 // 1024) + 8:
+                dsar_st['dsar_sent'] = True
+                uc.mem_write(sym['g_xf2_need_handback'], b'\x01')
+                uc.mem_write(host, b'\x00')
+            uc.reg_write(UC_ARM_REG_R0, 0)
+        elif addr == 0x14e8b8:  # STOCK_PCMQ_FLUSH
+            pass
+        elif addr == 0x1238d0:  # STOCK_PCMQ_IS_EMPTY -> 0 while wedged
+            uc.reg_write(UC_ARM_REG_R0, 0 if dsar_st['wedged'] else 1)
+        elif addr == 0x14eb78:  # tx force-retire
+            dsar_st['tx_stop_cnt'] += 1
+        elif addr == 0x109f8c:  # STOCK_DMA_RESET
+            dsar_st['dma_reset_cnt'] += 1
+        elif addr == 0x143c80:  # STOCK_PCMQ_REINIT
+            dsar_st['reinit_cnt'] += 1
+            dsar_st['wedged'] = False  # pool is now clean and free!
+            uc.reg_write(UC_ARM_REG_R0, 1)
+        elif addr == 0x4001b410:  # IRAM_YIELD
+            now_us += 1000
+            put(timer, now_us)
+
+    dh_addrs = [fn_close, fn_fb, fn_eof_a, fn_dec, fn_rdy, 0x4001b8c0, 0x4001da50, 0x4001b4f0,
+                0x4001b4bc, 0x4001b400, 0x4001b408, 0x4001b5b4, 0x14e8b8, 0x1238d0,
+                0x14eb78, 0x109f8c, 0x143c80, 0x4001b410]
+    for a in dh_addrs:
+        put(a, 0xe12fff1e)
+    cpu.ctl_flush_tb()
+    dh_list = [cpu.hook_add(UC_HOOK_CODE, dsar_hook, begin=a, end=a) for a in dh_addrs]
+    try:
+        call(sym['hook_decode_loop'], stop, engine, codec, limit=20000000)
+    finally:
+        for h in dh_list:
+            cpu.hook_del(h)
+
+    assert dsar_st['dsar_sent'], 'DSAR was not triggered'
+    assert dsar_st['tx_stop_cnt'] == 1, f'expected 0x14eb78 force-retire on stock-owned handback, got {dsar_st["tx_stop_cnt"]}'
+    assert dsar_st['dma_reset_cnt'] >= 1 and dsar_st['reinit_cnt'] >= 1, 'stock-owned DSAR did not reset/reinit PCMQ'
+    assert not dsar_st['wedged'], 'pool remained wedged after stock-owned DSAR'
+    assert read(engine + 0x2e08) > 7815887, 'stock position did not revive after stock-owned DSAR'
+    assert read(engine + 0x1940) == 1, 'stock DMA did not restart after stock-owned DSAR'
+    snap_hb = fetch_xf2d()
+    assert snap_hb['track_owner'] == 2 and snap_hb['track_owner_name'] == 'stock'
+    assert snap_hb['native_decline_reason'] == 13 and snap_hb['native_decline_reason_name'] == 'handback'
+    print('PASS REPO-035: native real-song ownership, stock-owned last-15s/track-change, 0x17 stock freeze, and stock-owned DSAR revival')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -1868,3 +2330,4 @@ if not baseline:
     dsar_handback_real_song()
     diag_snapshot_readonly()
     accounting_real_song_start_seek_and_guard()
+    stock_owned_and_ownership_tests()

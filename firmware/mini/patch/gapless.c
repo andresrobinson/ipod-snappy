@@ -1190,6 +1190,8 @@ static int xf2_on(void);
 static void __attribute__((target("thumb"),noinline)) xf2_track(void *,uint8_t *ctrl);
 static void __attribute__((target("thumb"),noinline)) xf2_open_mark(uint32_t step);
 static void __attribute__((target("thumb"),noinline)) xf2_handback(uint8_t *,uint8_t *);
+static void __attribute__((target("thumb"),noinline)) xf2_clear_gained_marks(void);
+static uint32_t __attribute__((target("thumb"),noinline)) xf2_native_decline_reason(uint8_t *,uint32_t *,const gapless_entry_t *,uint32_t);
 static int __attribute__((target("thumb"),noinline)) xf2_decode(uint8_t *,uint32_t *,const gapless_entry_t *,uint32_t,uint64_t *,uint64_t,uint64_t);
 static int xf2_fallback_drain(uint8_t *,uint32_t *,const gapless_entry_t *,uint32_t);
 extern uint32_t g_xf2_active;
@@ -4441,7 +4443,12 @@ static inline uint16_t fold_u16_ci(uint16_t c) {
  * - Leading 'The ' skipped as stock (after leading punctuation skip).
  * - Order: Latin A..Z < digits 0..9 < non-Latin scripts (one block after Z, raw UTF-16 order) < pure-symbol.
  */
-static uint8_t coll_fold_latin(uint16_t c) {
+#ifdef PATCH_XFADE2
+#define XF2_THUMB __attribute__((target("thumb")))
+#else
+#define XF2_THUMB
+#endif
+static XF2_THUMB uint8_t coll_fold_latin(uint16_t c) {
     if (c >= (uint16_t)'A' && c <= (uint16_t)'Z') return (uint8_t)(c + 32u);
     if (c >= (uint16_t)'a' && c <= (uint16_t)'z') return (uint8_t)c;
     if (c >= 0x00C0u && c <= 0x00FFu) {
@@ -4469,7 +4476,7 @@ static uint8_t coll_fold_latin(uint16_t c) {
     return 0u;
 }
 
-static int coll_is_alnum_or_script(uint16_t c) {
+static XF2_THUMB int coll_is_alnum_or_script(uint16_t c) {
     if (coll_fold_latin(c) != 0u) return 1;
     if (c >= (uint16_t)'0' && c <= (uint16_t)'9') return 1;
     if (c < 0x0180u) return 0;
@@ -4481,7 +4488,7 @@ static int coll_is_alnum_or_script(uint16_t c) {
     return 1;
 }
 
-static void coll_skip_prefix(const uint16_t *s, uint32_t len,
+static XF2_THUMB void coll_skip_prefix(const uint16_t *s, uint32_t len,
                              const uint16_t **os, uint32_t *olen) {
     while (len > 0u && !coll_is_alnum_or_script(*s)) {
         s++;
@@ -4500,7 +4507,7 @@ static void coll_skip_prefix(const uint16_t *s, uint32_t len,
     *olen = len;
 }
 
-static uint32_t coll_char_weight(uint16_t c) {
+static XF2_THUMB uint32_t coll_char_weight(uint16_t c) {
     if (c >= (uint16_t)'0' && c <= (uint16_t)'9') return 0x0100u + (uint32_t)c;
     uint8_t lat = coll_fold_latin(c);
     if (lat != 0u) return 0x0200u + (uint32_t)lat;
@@ -4509,7 +4516,7 @@ static uint32_t coll_char_weight(uint16_t c) {
     return 0x10000u + (uint32_t)c;
 }
 
-static int coll_cmp_unified(const uint16_t *s1, uint32_t n1,
+static XF2_THUMB int coll_cmp_unified(const uint16_t *s1, uint32_t n1,
                             const uint16_t *s2, uint32_t n2) {
     if (s1 == (const uint16_t *)0) n1 = 0u;
     if (s2 == (const uint16_t *)0) n2 = 0u;
@@ -4829,7 +4836,7 @@ int hook_browse_adj_cmp(void *locale, const uint16_t *s1, uint32_t len1,
 
 #define STOCK_POOL_GET ((int (*)(void *, uint32_t, const uint16_t **, uint32_t *))0x00073028)
 
-static void resolve_aart_str(uint16_t aid, const uint16_t **os, uint32_t *olen) {
+static XF2_THUMB void resolve_aart_str(uint16_t aid, const uint16_t **os, uint32_t *olen) {
 #if defined(PATCH_LOUDNESS) || defined(PATCH_CROSSFADE)
     if (aid >= 1u && aid <= g_aart_cnt) {
         *os = &g_aart_chars[g_aart_off[aid - 1u]];
@@ -4843,7 +4850,7 @@ static void resolve_aart_str(uint16_t aid, const uint16_t **os, uint32_t *olen) 
     *olen = 0u;
 }
 
-static int cmp_album_top(const browse_sort_item_t *a, const browse_sort_item_t *b) {
+static XF2_THUMB int cmp_album_top(const browse_sort_item_t *a, const browse_sort_item_t *b) {
     int c = coll_cmp_unified(a->s, a->len, b->s, b->len);
     if (c != 0) return c;
     if (a->aux != b->aux) {
@@ -5229,7 +5236,7 @@ int xf2_host_xf2_busy(void) {
 void xf2_host_finish_disarm(void) {
     extern uint32_t g_xf2_active;
     XF_XHNG = 0;
-    if (g_xf2_active || g_xf2_session_live || g_xf2_producing) {
+    if ((g_xf2_active || g_xf2_session_live || g_xf2_producing) && !g_xf2_stock_loop) {
         g_xf2_need_handback = 1u;
         g_seamless_active = 0;
     }
@@ -5687,6 +5694,8 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
         xf2_handback(engine, *(uint8_t **)(engine + 0x2e80u));
     }
     if (xf2_fs_hooks_armed()) {
+        /* Invalidate any stale clean line on the audio core before reading UI-written policy/gains. */
+        STOCK_CACHE_FLUSH();
         if (!xf2_capture_decode_gain(engine, codec)) {
             return;
         }
@@ -5747,6 +5756,8 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
         }
 #ifdef PATCH_XFADE2
         /* Stock owns this loop and never polls the XF2 cancel request. */
+        g_xf2_track_owner = XF2_OWNER_STOCK;
+        g_xf2_decline_reason = (uint8_t)xf2_native_decline_reason(engine, codec, entry, pcm_bytes);
         g_xf2_worker_at = PP5020_USEC_TIMER;
         g_xf2_stock_loop = engine;
         g_xf2_producing = 0;
@@ -5875,9 +5886,13 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
     }
 
 #ifdef PATCH_XFADE2
-    if (xf2_fs_hooks_armed() &&
-        xf2_decode(engine, codec, entry, pcm_bytes, &decoded_bytes, pregap_bytes, end_bytes)) {
-        return;
+    if (xf2_fs_hooks_armed()) {
+        if (xf2_decode(engine, codec, entry, pcm_bytes, &decoded_bytes, pregap_bytes, end_bytes)) {
+            return;
+        }
+    } else {
+        g_xf2_track_owner = XF2_OWNER_STOCK;
+        g_xf2_decline_reason = XF2_DECLINE_DISARMED;
     }
 #endif
 
@@ -5922,6 +5937,14 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
     /* Keep looping while an in-flight COP frame is still pending so EOF never drops the final frame */
     while (!codec_is_eof(codec) || in_flight) {
         int did_work = 0;
+#ifdef PATCH_XFADE2
+        if (g_xf2_need_handback && !xf2_fs_hooks_armed() && !in_flight) {
+            xf2_handback(engine, (uint8_t *)pcmq);
+            g_xf2_track_owner = XF2_OWNER_STOCK;
+            g_xf2_decline_reason = XF2_DECLINE_HANDBACK;
+            did_work++;
+        }
+#endif
 #ifdef PATCH_HEAP_DIAG10
         heap10_poll(); /* CPU worker: service requests within one decode iteration. */
 #endif
@@ -6187,9 +6210,9 @@ void hook_decode_loop(uint8_t *engine, uint32_t *codec) {
                  */
 #ifdef PATCH_XFADE2
                 if (xf2_fs_hooks_armed()) {
-                    /* Stop the output and discard normalization marks for slots
-                     * the worker never consumed before the flush. */
-                    xf2_cancel((uint8_t *)pcmq);
+                    /* XF2 does not own this track: never flush/stop stock PCMQ or DMA;
+                     * only discard any normalization marks for stale pre-seek slots. */
+                    xf2_clear_gained_marks();
                 }
 #endif
                 uint32_t target_ms = *(const volatile uint32_t *)(engine + 0x131cu);
@@ -6432,7 +6455,15 @@ static inline void usb_spin_record_dp(uint32_t idx, uint32_t dt) {
 }
 
 /* Replaces stock 0x110330 (USB Bus Reset full-endpoint flush, 4 spin loops). */
+#ifdef PATCH_XFADE2
+static void __attribute__((target("thumb"),noinline)) usb_bus_reset_flush_body(uint8_t *ctrl);
 void hook_usb_bus_reset_flush(uint8_t *ctrl) {
+    usb_bus_reset_flush_body(ctrl);
+}
+static void usb_bus_reset_flush_body(uint8_t *ctrl) {
+#else
+void hook_usb_bus_reset_flush(uint8_t *ctrl) {
+#endif
     const volatile uint32_t *timer = (const volatile uint32_t *)0x60005010u;
 #ifdef PATCH_XFADE2
     if (XF2_WATCH_LIVE) {

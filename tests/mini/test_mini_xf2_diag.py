@@ -1,4 +1,4 @@
-"""Host unit tests for tools/mini/mini_xf2_diag.py (XF2D v3 decoding, watch retries, stale detection)."""
+"""Host unit tests for tools/mini/mini_xf2_diag.py (XF2D v4 decoding, watch retries, stale detection)."""
 import json
 import struct
 import sys
@@ -6,7 +6,14 @@ import sys
 import mini_xf2_diag as diag
 
 
-def _make_raw(seq: int, now_us: int = 1000, copied_at: int = 1005, magic: int = diag.MAGIC) -> bytes:
+def _make_raw(
+    seq: int,
+    now_us: int = 1000,
+    copied_at: int = 1005,
+    magic: int = diag.MAGIC,
+    owner: int = 1,
+    decline: int = 0,
+) -> bytes:
     words = [0] * diag.DIAG_WORDS
     words[0] = magic
     words[1] = diag.VERSION
@@ -19,14 +26,15 @@ def _make_raw(seq: int, now_us: int = 1000, copied_at: int = 1005, magic: int = 
     words[97] = 2
     words[98] = 1
     words[99] = 0
+    words[100] = (owner & 0xFF) | ((decline & 0xFF) << 8)
     return struct.pack(f"<{diag.DIAG_WORDS}I", *words)
 
 
-def test_decode_v3_fields():
-    snap = diag.decode_diag(_make_raw(seq=7, now_us=5000, copied_at=5010))
+def test_decode_v4_fields():
+    snap = diag.decode_diag(_make_raw(seq=7, now_us=5000, copied_at=5010, owner=1, decline=0))
     assert snap["magic"] == "XF2D"
-    assert snap["version"] == 3
-    assert snap["size"] == 400
+    assert snap["version"] == 4
+    assert snap["size"] == 404
     assert snap["seq"] == 7
     assert snap["copied_at"] == 5010
     assert snap["q_mbox_empty"] == 1
@@ -34,6 +42,16 @@ def test_decode_v3_fields():
     assert snap["worker_sleep_cnt"] == 2
     assert snap["worker_acquire_fail"] == 1
     assert snap["signal_fail_cnt"] == 0
+    assert snap["track_owner"] == 1
+    assert snap["track_owner_name"] == "native"
+    assert snap["native_decline_reason"] == 0
+    assert snap["native_decline_reason_name"] == "none"
+
+    declined = diag.decode_diag(_make_raw(seq=8, owner=2, decline=3))
+    assert declined["track_owner"] == 2
+    assert declined["track_owner_name"] == "stock"
+    assert declined["native_decline_reason"] == 3
+    assert declined["native_decline_reason_name"] == "policy_off"
 
 
 def test_watch_retries_bad_reads_and_flags_stale(monkeypatch, tmp_path, capsys):

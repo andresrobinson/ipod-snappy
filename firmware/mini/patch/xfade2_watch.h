@@ -10,6 +10,17 @@ enum xf2_fault {
 static volatile uint32_t g_xf2_open_at, g_xf2_opening;
 static volatile uint32_t g_xf2_open_step, g_xf2_open_step_at, g_xf2_open_step_mask;
 static volatile uint8_t *volatile g_xf2_open_engine;
+enum xf2_owner { XF2_OWNER_NONE = 0, XF2_OWNER_NATIVE = 1, XF2_OWNER_STOCK = 2 };
+enum xf2_decline {
+    XF2_DECLINE_NONE = 0, XF2_DECLINE_DISARMED = 1, XF2_DECLINE_STOCK_TRACK = 2,
+    XF2_DECLINE_POLICY_OFF = 3, XF2_DECLINE_RING_UNFLUSHED = 4,
+    XF2_DECLINE_NO_ENTRY = 5, XF2_DECLINE_NO_SCRATCH = 6,
+    XF2_DECLINE_BAD_PACKET = 7, XF2_DECLINE_UNSUPPORTED_CODEC = 8,
+    XF2_DECLINE_BAD_CHANNELS = 9, XF2_DECLINE_BAD_BITS = 10,
+    XF2_DECLINE_BAD_RATE = 11, XF2_DECLINE_NO_PCMQ_WORKER = 12,
+    XF2_DECLINE_HANDBACK = 13
+};
+static volatile uint8_t g_xf2_track_owner, g_xf2_decline_reason;
 static volatile uint32_t g_xf2_ui_at, g_xf2_worker_at, g_xf2_decode_at;
 static volatile uint32_t g_xf2_usb_at, g_xf2_pool_wait;
 /* Isolate the uncached enable from dirty BSS and cached writers. The
@@ -17,6 +28,10 @@ static volatile uint32_t g_xf2_usb_at, g_xf2_pool_wait;
  * transactions covered until the final DSAR acknowledgement. */
 volatile uint32_t xf2_watch_line[8] __attribute__((section(".data.watch_line"),aligned(32))) = {0};
 #define XF2_WATCH_LIVE (*(volatile uint32_t *)((uintptr_t)xf2_watch_line|0x10000000u))
+/* Disjoint 32-byte cache line for COP-written timestamps so COP writebacks
+ * can never overwrite CPU-owned XF2_WATCH_LIVE on PP5020 non-coherent caches. */
+volatile uint32_t xf2_cop_watch[8] __attribute__((aligned(32)));
+#define XF2_COP_WATCH ((volatile uint32_t *)((uintptr_t)xf2_cop_watch|0x10000000u))
 /* Valid only during the synchronous stock decode call. */
 static volatile uint8_t *volatile g_xf2_stock_loop;
 extern uint32_t g_xf2_active;
@@ -26,7 +41,7 @@ extern volatile uint32_t g_xf2_sleeping;
 #define XF_REG(a) (*(volatile uint32_t *)(a))
 /* Stock 105de4 -> 14aec0, pin 0x23 (GPIOD input bit 3). */
 #define XF_USB_POWER (*(volatile uint8_t *)0x6000d03cu & 8u)
-#define XF_COP_SINCE (&XF2_WATCH_LIVE)[1]
+#define XF_COP_SINCE XF2_COP_WATCH[0]
 #define XF_TIMER_SAMPLE (&XF2_WATCH_LIVE)[2]
 /* Stock reboot mailbox, past the last OSOS field (+0x30). The stock
  * accessor selects the IRAM bank from PP_VER1 without a poll and returns
@@ -36,7 +51,7 @@ static volatile uint32_t * __attribute__((target("arm"),noinline)) xf2_fault_slo
     __asm__ volatile("" ::: "memory");
     return slot;
 }
-#define XF_PUBLISH_SINCE (&XF2_WATCH_LIVE)[4]
+#define XF_PUBLISH_SINCE XF2_COP_WATCH[1]
 #define XF_BOOT_FAULT (&XF2_WATCH_LIVE)[5]
 #define XF_XHNG (&XF2_WATCH_LIVE)[3]
 static volatile uint32_t g_xf2_usb_busy, g_xf2_tick, g_xhng_at;
@@ -174,21 +189,22 @@ __attribute__((naked)) void hook_xf2_cpu_yield(void) {
 }
 
 /* Publish before the sleep store itself. r8 survives every retry.
- * Resume with stock's mask for bookkeeping once the wait ends. */
+ * Resume with stock's mask for bookkeeping once the wait ends.
+ * COP writes only xf2_cop_watch[0], keeping xf2_watch_line clean on COP. */
 __attribute__((naked)) void hook_xf2_cop_yield(void) {
     __asm__ volatile(
         "ldr r1,=xf2_watch_line+0x10000000\nldr r2,[r1]\ncmp r2,#0\nbeq 1f\n"
-        "orr r2,r8,#1\nstr r2,[r1,#4]\nmsr cpsr_c,#0x53\n"
+        "ldr r1,=xf2_cop_watch+0x10000000\norr r2,r8,#1\nstr r2,[r1]\nmsr cpsr_c,#0x53\n"
         "1: str fp,[r0,#4]\n"
 #ifdef PATCH_XFADE2_FAILSAFE
-        "ldr r2,[r1,#12]\ncmp r2,#18\nbeq 1b\n"
+        "ldr r1,=xf2_watch_line+0x10000000\nldr r2,[r1,#12]\ncmp r2,#18\nbeq 1b\n"
 #endif
         "ldr pc,=0x10b19c\n.ltorg\n");
 }
 __attribute__((naked)) void hook_xf2_cop_resume(void) {
     __asm__ volatile(
         "ldrne pc,=0x10b164\nmsr cpsr_c,#0xd3\n"
-        "ldr r1,=xf2_watch_line+0x10000000\nstr r0,[r1,#4]\nldr pc,=0x10b1b0\n.ltorg\n");
+        "ldr r1,=xf2_cop_watch+0x10000000\nstr r0,[r1]\nldr pc,=0x10b1b0\n.ltorg\n");
 }
 
 static uint32_t __attribute__((noinline)) xf2_endpoint(volatile uint32_t *reg,unsigned cause) {

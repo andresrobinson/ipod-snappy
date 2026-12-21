@@ -14,12 +14,29 @@ import ipod_ctl as c  # noqa: E402
 
 SERIAL = c.MINI_SERIAL
 MAGIC = 0x58463244  # "XF2D"
-VERSION = 3
-DIAG_WORDS = 100
+VERSION = 4
+DIAG_WORDS = 101
 DIAG_SIZE = DIAG_WORDS * 4
 PLAY_TAG = 0x58465000
 FAULT_TAG = 0x5846E000
 STAGE_RING_LEN = 16
+OWNER_NAMES = {0: "none", 1: "native", 2: "stock"}
+DECLINE_NAMES = {
+    0: "none",
+    1: "disarmed",
+    2: "stock_track",
+    3: "policy_off",
+    4: "ring_unflushed",
+    5: "no_entry",
+    6: "no_scratch",
+    7: "bad_packet",
+    8: "unsupported_codec",
+    9: "bad_channels",
+    10: "bad_bits",
+    11: "bad_rate",
+    12: "no_pcmq_worker",
+    13: "handback",
+}
 
 
 def find_sg() -> str:
@@ -67,8 +84,11 @@ def decode_diag(raw: bytes) -> dict:
 
     last_play_stage = (last_play_raw ^ PLAY_TAG) if (last_play_raw ^ PLAY_TAG) <= 7 else 0
     last_play_fault = (
-        (last_play_raw ^ FAULT_TAG) if 1 <= (last_play_raw ^ FAULT_TAG) <= 25 else 0
+        (last_play_raw ^ FAULT_TAG) if 1 <= (last_play_raw ^ FAULT_TAG) <= 26 else 0
     )
+    owner_word = w[100]
+    track_owner = owner_word & 0xFF
+    decline_reason = (owner_word >> 8) & 0xFF
 
     return {
         "magic": "XF2D",
@@ -180,6 +200,13 @@ def decode_diag(raw: bytes) -> dict:
         "worker_sleep_cnt": w[97],
         "worker_acquire_fail": w[98],
         "signal_fail_cnt": w[99],
+        # Track ownership & native decline reason (v4)
+        "track_owner": track_owner,
+        "track_owner_name": OWNER_NAMES.get(track_owner, f"unknown({track_owner})"),
+        "native_decline_reason": decline_reason,
+        "native_decline_reason_name": DECLINE_NAMES.get(
+            decline_reason, f"unknown({decline_reason})"
+        ),
     }
 
 
