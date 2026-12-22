@@ -983,8 +983,9 @@ The current candidate, `4b8940b758e597af0f68e596f42f5c3e066d58f5a4363c0f63883c8c
 | Setting changed four times during a song | The song played on, no underrun |
 | Every group and nested screen | Right rows, and back to the row it was opened from |
 | Decoder hang | Recovered hands-free in 39 s |
+| Four hours of shuffled playback at 4 s, on USB power | 71 of 71 changes faded, no underrun, fault or USB timeout |
 
-The 6 s and two of the 4 s fade timings, Off, and the keys during a fade ran on `f2549adc`, which differs only in the memory kept from the song cache. Host USB timeouts under heavy polling remain and cut short three test runs. None recorded a fault. Not tested: hours of playback, use and sleep away from USB, and a fade into or out of Apple Lossless.
+The 6 s and two of the 4 s fade timings, Off, and the keys during a fade ran on `f2549adc`, which differs only in the memory kept from the song cache. Host USB timeouts under heavy polling remain and cut short three test runs. None recorded a fault. Not tested: use and sleep away from USB, and a fade into or out of Apple Lossless.
 
 While armed, `F7 52` always serves the framebuffer. It serves other memory only when no XF2 song is loaded.
 
