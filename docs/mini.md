@@ -645,34 +645,38 @@ Run `firmware/mini/build.sh xf2`. The linker places writable state at `0x34C800`
 | `0x001030` | `E1A00000` → `E2522001` | `apply_patch.py:main` |
 | `0x001034` | `E1A00000` → `1AFFFFF6` | `apply_patch.py:main` |
 | `0x001038` | `E1A00000` → `EAFFFFF8` | `apply_patch.py:main` |
-| `0x0642C8` | `E59F1010` → `EA0B7E10` | B `0x343B10` · `xfade2_watch.h:hook_xf2_cache` |
-| `0x078F88` | `EBFFF8BB` → `EB0B4491` | BL `0x34A1D4` · `gapless.c:hook_ui_receive` |
-| `0x0949BC` | `EB00CB49` → `EB0ABF8B` | BL `0x3447F0` · `gapless.c:hook_host_timer_init` |
-| `0x10B15C` | `EBFDB326` → `EA08E29A` | B `0x343BCC` · `xfade2_watch.h:hook_xf2_cpu_yield` |
-| `0x10B198` | `E580B004` → `EA08E296` | B `0x343BF8` · `xfade2_watch.h:hook_xf2_cop_yield` |
-| `0x10B1AC` | `1AFFFFEC` → `EA08E29F` | B `0x343C30` · `xfade2_watch.h:hook_xf2_cop_resume` |
-| `0x10CC4C` | `E92D4FF0` → `EA08EDA4` | B `0x3482E4` · `xfade2_firmware.h:hook_xf2_setup` |
-| `0x110930` | `E5940008` → `EA08DD7F` | B `0x347F34` · `xfade2_firmware.h:hook_xf2_cop_publish` |
-| `0x129F30` | `EBFFC430` → `EB0878C0` | BL `0x348238` · `xfade2_firmware.h:hook_xf2_next` |
-| `0x12A010` | `EBFFC3F8` → `EB087888` | BL `0x348238` · `xfade2_firmware.h:hook_xf2_next` |
-| `0x12A110` | `EBFFC3B8` → `EB087848` | BL `0x348238` · `xfade2_firmware.h:hook_xf2_next` |
-| `0x12A150` | `EBFFC391` → `EB08783B` | BL `0x348244` · `xfade2_firmware.h:hook_xf2_peek` |
-| `0x141548` | `E59F3024` → `EA081AB4` | B `0x348020` · `xfade2_firmware.h:hook_xf2_sc_alt` |
-| `0x14157C` | `E92D4070` → `EA081A9F` | B `0x348000` · `xfade2_firmware.h:hook_xf2_sc` |
-| `0x146498` | `E1D110B0` → `EB0806F8` | BL `0x348080` · `xfade2_firmware.h:hook_xf2_alt_load` |
-| `0x14E764` | `E590106C` → `EA07D547` | B `0x343C88` · `xfade2_watch.h:hook_xf2_relocate` |
-| `0x14EC48` | `EBFF4622` → `EB07E563` | BL `0x3481DC` · `xfade2_firmware.h:hook_xf2_release` |
-| `0x14EFC4` | `E5910000` → `EB07D321` | BL `0x343C50` · `xfade2_watch.h:hook_xf2_flush` |
-| `0x14F010` | `E5910000` → `EB07D315` | BL `0x343C6C` · `xfade2_watch.h:hook_xf2_prime` |
-| `0x151324` | `E59400E0` → `EB07DB5D` | BL `0x3480A0` · `xfade2_firmware.h:hook_xf2_wait` |
-| `0x151348` | `EBFB3E4E` → `EA07DB5A` | B `0x3480B8` · `xfade2_firmware.h:hook_xf2_acquire` |
-| `0x151360` | `EBFEEDBF` → `EB07DB61` | BL `0x3480EC` · `xfade2_firmware.h:hook_xf2_process` |
-| `0x1513E4` | `EBFFD0B2` → `EB07DBA2` | BL `0x348274` · `xfade2_firmware.h:hook_xf2_aux` |
-| `0x1513F8` | `EBFF241D` → `EB07DB94` | BL `0x348250` · `xfade2_firmware.h:hook_xf2_pack_format` |
-| `0x151468` | `EBFF3C22` → `EB07DB20` | BL `0x3480F0` · `xfade2_firmware.h:hook_xf2_clock` |
-| `0x15146C` | `E3A00000` → `EA07DB54` | B `0x3481C4` · `xfade2_firmware.h:hook_xf2_done` |
-| `0x1582E8` | `E24EE004` → `EA07AD77` | B `0x3438CC` · `xfade2_watch.h:hook_xf2_irq` |
-| `0x168DA4` | `000D20DC` → `00344840` | ptr `0x344840` · `gapless.c:hook_host_timer` |
+| `0x0642C8` | `E59F1010` → `EA0B8850` | B `0x346410` · `xfade2_watch.h:hook_xf2_cache` |
+| `0x078F88` | `EBFFF8BB` → `EB0B42DC` | BL `0x349B00` · `gapless.c:hook_ui_receive` |
+| `0x0949BC` | `EB00CB49` → `EB0AC7A8` | BL `0x346864` · `gapless.c:hook_host_timer_init` |
+| `0x0D3FA0` | `EBFD32EE` → `EB09D468` | BL `0x349148` · `xfade2_firmware.h:hook_xf2_keep_cache` |
+| `0x10B15C` | `EBFDB326` → `EA08ECD9` | B `0x3464C8` · `xfade2_watch.h:hook_xf2_cpu_yield` |
+| `0x10B198` | `E580B004` → `EA08ECD5` | B `0x3464F4` · `xfade2_watch.h:hook_xf2_cop_yield` |
+| `0x10B1AC` | `1AFFFFEC` → `EA08ECE1` | B `0x346538` · `xfade2_watch.h:hook_xf2_cop_resume` |
+| `0x10CC4C` | `E92D4FF0` → `EA08F19E` | B `0x3492CC` · `xfade2_firmware.h:hook_xf2_setup` |
+| `0x10CE60` | `EB010694` → `EB08F0AC` | BL `0x349118` · `xfade2_firmware.h:hook_xf2_codec_change` |
+| `0x110930` | `E5940008` → `EA08E11B` | B `0x348DA4` · `xfade2_firmware.h:hook_xf2_cop_publish` |
+| `0x11A640` | `E5901000` → `EB08BAD3` | BL `0x349194` · `xfade2_firmware.h:hook_xf2_parser_busy` |
+| `0x11A724` | `E5901000` → `EB08BA9A` | BL `0x349194` · `xfade2_firmware.h:hook_xf2_parser_busy` |
+| `0x129F30` | `EBFFC430` → `EB087CBA` | BL `0x349220` · `xfade2_firmware.h:hook_xf2_next` |
+| `0x12A010` | `EBFFC3F8` → `EB087C82` | BL `0x349220` · `xfade2_firmware.h:hook_xf2_next` |
+| `0x12A110` | `EBFFC3B8` → `EB087C42` | BL `0x349220` · `xfade2_firmware.h:hook_xf2_next` |
+| `0x12A150` | `EBFFC391` → `EB087C35` | BL `0x34922C` · `xfade2_firmware.h:hook_xf2_peek` |
+| `0x141548` | `E59F3024` → `EA081E43` | B `0x348E5C` · `xfade2_firmware.h:hook_xf2_sc_alt` |
+| `0x14157C` | `E92D4070` → `EA081E2E` | B `0x348E3C` · `xfade2_firmware.h:hook_xf2_sc` |
+| `0x146498` | `E1D110B0` → `EB080A83` | BL `0x348EAC` · `xfade2_firmware.h:hook_xf2_alt_load` |
+| `0x14E764` | `E590106C` → `EA07DF89` | B `0x346590` · `xfade2_watch.h:hook_xf2_relocate` |
+| `0x14EC48` | `EBFF4622` → `EB07E957` | BL `0x3491AC` · `xfade2_firmware.h:hook_xf2_release` |
+| `0x14EFC4` | `E5910000` → `EB07DD63` | BL `0x346558` · `xfade2_watch.h:hook_xf2_flush` |
+| `0x14F010` | `E5910000` → `EB07DD57` | BL `0x346574` · `xfade2_watch.h:hook_xf2_prime` |
+| `0x151324` | `E59400E0` → `EB07DEF0` | BL `0x348EEC` · `xfade2_firmware.h:hook_xf2_wait` |
+| `0x151348` | `EBFB3E4E` → `EA07DF2C` | B `0x349000` · `xfade2_firmware.h:hook_xf2_acquire` |
+| `0x151360` | `EBFEEDBF` → `EB07DF30` | BL `0x349028` · `xfade2_firmware.h:hook_xf2_process` |
+| `0x1513E4` | `EBFFD0B2` → `EB07DF9C` | BL `0x34925C` · `xfade2_firmware.h:hook_xf2_aux` |
+| `0x1513F8` | `EBFF241D` → `EB07DF8E` | BL `0x349238` · `xfade2_firmware.h:hook_xf2_pack_format` |
+| `0x151468` | `EBFF3C22` → `EB07DEEF` | BL `0x34902C` · `xfade2_firmware.h:hook_xf2_clock` |
+| `0x15146C` | `E3A00000` → `EA07DF22` | B `0x3490FC` · `xfade2_firmware.h:hook_xf2_done` |
+| `0x1582E8` | `E24EE004` → `EA07B73D` | B `0x345FE4` · `xfade2_watch.h:hook_xf2_irq` |
+| `0x168DA4` | `000D20DC` → `003468B4` | ptr `0x3468B4` · `gapless.c:hook_host_timer` |
 
 </details>
 
@@ -897,7 +901,7 @@ The next candidate, `724caaab17dec30f338db719db3303ddfc177c020ac9553056e38c2a3c7
 
 On a device `724caaab` paused for 12 s, resumed, and disarmed without a fault. Its song-change run hung in the 4th fast-forward.
 
-The current candidate, `ec3df2c3fa4dafd7bef375a2c91bb144b6ef95ba843b03216490088a28e5bfb9`, fixes that hang and two song-ending faults:
+Candidate `ec3df2c3fa4dafd7bef375a2c91bb144b6ef95ba843b03216490088a28e5bfb9` fixes that hang and two song-ending faults:
 
 - **Shared flags were cached on the COP.** Stock enables the COP cache at `0x1524D8` with base 0 and size 64 MB, and the mask from `0x1115D4` ignores address bits 28-31. `0x10000000` is therefore cached like `0`, while `0x14000000`, which stock uses for its own shared objects, is not. During a seek the COP could reread its own stale `busy` until the 100 ms quiesce limit (`10`). Watch, sync, COP-gate and mixer state now use `0x14000000`.
 - **The COP cannot restart the player.** `0x0F74` does not reboot when the COP calls it, so that trip became a hang. The COP now records the cause and parks, and the CPU supervisor restarts.
@@ -906,6 +910,29 @@ The current candidate, `ec3df2c3fa4dafd7bef375a2c91bb144b6ef95ba843b03216490088a
 - Uncached mixer state cost about 3% of decode speed. Reading per-chunk constants once restores it.
 
 Twelve device runs of three lab builds with the cache fix had no fast-forward hang; the previous lab build hung in 3 of 8. One run of the lab build of this code made 87 fast-forwards and all five song changes (three fades, two gapless joins) with no underrun or fault. The normal `ec3df2c3` image then passed on a device: a 12 s pause, resume and disarm, and four runs in a row of five song changes each (12 fades, 8 gapless joins, 359 fast-forwards) with no hang or fault. All four used the same six AAC songs. Still open: the host sometimes gets no USB reply for about 6 s, until its own timeout and reset. Playback continues through it. It was seen in five of the 13 runs with the telemetry recorder and in none of the four without it.
+
+The current candidate, `06f74fac766afa44944301915330bb1f8320b9a62f74a9844091d1e0c625aa6b`, fixes what shuffle, skips and other formats turned up:
+
+- **AAC to MP3 stopped the sound** (fault `23`). At `0x10CE60` stock flushes the queue and stops the channel when the codec changes, with seconds of the current song still queued. XF2 now keeps both running across a join.
+- **MP3 was refused, then ran at 75% speed.** Its decoder class `0x20DD8` was missing from the accept list. Its opener (`0xD3F8C`) also switches off the COP cache, which made the copy loop about seven times slower. The cache now stays on while XF2 is armed.
+- **A skip could move two songs.** Stock's file parser serves one song at a time (lock at `0x1451D654`). The next open could arrive before the last song's close, fail, and make the player skip again. While armed, an open now waits up to 300 ms for the close.
+- **A song could start silent** (fault `23`, once in six shuffle starts). All 32 blocks were queued but DMA never started: the count of queued blocks was missed. The likely cause is a cached engine pointer the CPU still read as 0. Blocks are now counted in uncached memory through the queue's own pointer.
+- The runaway-skip guard no longer counts the user's own skips.
+- Sample conversion for 24 and 32-bit formats uses 32-bit arithmetic. It matches the old code for every input.
+
+On a device this image passed with no fault or underrun:
+
+| Test | Result |
+|---|---|
+| Shuffle | 20 silent-start checks, then 12 of 12 song changes faded |
+| AAC and MP3 | AAC to MP3, MP3 to MP3, MP3 to AAC, AAC to AAC: 2 fades, 2 gapless joins |
+| Apple Lossless | Gapless from and to AAC, skips in and out, pause and resume |
+| Next, previous, pause and scrub during a fade | Each did what the key asked; the position held still while paused |
+| Skips 4.5 s apart | 25 of 25 moved one song (2 of 14 moved two before the fix) |
+
+The library has one Apple Lossless song, between two AAC songs of its album, so a fade into or out of Apple Lossless is untested.
+
+Still open: the host sometimes gets no USB reply until its own timeout and reset. Reading telemetry about six times a second hit it in 5 of 12 runs of about 14 s, and it cut short 3 of 4 skip runs. Eight starts polled once a second had none. No fault was recorded, and playback was normal up to each timeout.
 
 `XF2_FREEZE_DIAG` images let the host read all memory and must never be released. Both published images are unchanged.
 

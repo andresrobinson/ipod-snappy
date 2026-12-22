@@ -183,7 +183,7 @@ __attribute__((naked,noreturn,noinline)) void xf2_trip(unsigned cause_and_path _
 
 /* Record CPU/COP undefined-instruction, prefetch-abort or data-abort while
  * armed, then chain to stock 0x3b1f8 (REBT on CPU, event+sleep on COP). */
-static void __attribute__((used,target("arm"),noinline)) xf2_record_abort(void) {
+static void __attribute__((used,target("thumb"),noinline)) xf2_record_abort(void) {
     *xf2_fault_slot() = XF2_FAULT_TAG | XF_ABORT;
     if ((*(volatile uint8_t *)0x60000000u) == 0x55u) {
         g_xf2_host_state = XF2_HOST_IDLE;

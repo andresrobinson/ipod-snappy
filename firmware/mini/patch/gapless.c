@@ -2370,9 +2370,13 @@ void hook_battmon_cop_sleep(void) {
 uint32_t hook_scsi_exec(void *lun, void *cmd_obj) {
 #else
 static uint32_t __attribute__((target("thumb"),noinline)) xf2_scsi_body(void *lun, void *cmd_obj);
+static uint32_t __attribute__((target("thumb"),noinline)) xf2_scsi_timed(void *lun, void *cmd_obj);
 /* Serialized BOT command, including ordinary stock CDBs that can
  * occupy the receiver ahead of an F7 53 request. */
 uint32_t hook_scsi_exec(void *lun, void *cmd_obj) {
+    return xf2_scsi_timed(lun, cmd_obj);
+}
+static uint32_t xf2_scsi_timed(void *lun, void *cmd_obj) {
     g_xf2_usb_at = PP5020_USEC_TIMER;
     g_xf2_usb_busy = 1;
 #ifdef PATCH_XFADE2_FAILSAFE
@@ -5497,7 +5501,7 @@ int hook_filter_track(uint8_t *db, uint8_t *entry) {
 static uint8_t *g_last_engine;
 
 #ifdef PATCH_XFADE2_FAILSAFE
-int xf2_host_disk_mode(void) {
+int __attribute__((target("thumb"))) xf2_host_disk_mode(void) {
 #ifdef PATCH_LIVE_FB
     return g_dev_ctl.cur_screen_id == 0x3382u;
 #else
@@ -6024,7 +6028,6 @@ static void __attribute__((target("thumb"),noinline)) decode_loop_body(uint8_t *
     g_audio_since = 0;
     g_audio_engine = g_xf2_producing ? engine : 0;
     decode_body(engine, codec);
-    xf2_decode_tag(15u);
     g_xf2_producing = 0;
     xf2_cache_flush();
     if (g_xf2_disarming) xf2_host_scsi_disarm();

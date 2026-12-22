@@ -26,8 +26,8 @@ KEY_MAP = {
     'play':   0x10,
     'menu':   0x6e,
     'select': 0x6f,
-    'next':   0x0b,
-    'prev':   0x0c,
+    'next':   0x5a,
+    'prev':   0x59,
 }
 
 class SgIoHdr(ctypes.Structure):

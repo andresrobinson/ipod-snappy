@@ -32,6 +32,7 @@
 
 ## Mini 0.5.2
 
+- Mini XF2 test candidate `06f74fac`: play through a change of codec, accept MP3 and keep it at full speed, move one song per skip, and start every song's output. It passed shuffle, AAC, MP3 and Apple Lossless changes, and skips, pause and scrub during a fade on a device. Fades with Apple Lossless are untested, and the host's USB timeouts under heavy polling remain.
 - Mini XF2 test candidate `ec3df2c3`: fix the hang in fast-forward. State shared by the two cores was cached on the COP, and a fault raised there could not restart the player. Shorten the fade when the next song opens late instead of stalling, and still fade a song that ends up to 1 s early. On a device it completed four runs of five song changes, 12 fades and 8 gapless joins, with no hang or fault.
 - Mini XF2 test candidate `724caaab`: stop the watchdog from rebooting a paused player, and give a stuck USB reply 12 s instead of 3 s. Add the lab-only `XF2_FREEZE_DIAG` switch, which copies memory out of a hung player. The first crossfade between two songs completed on a device.
 - Mini XF2 test candidate `619b1885`: poll the output worker only when no decoder is left to wake it, with a real 10 ms sleep, and let stock messages go first. Its device run hung in a fast-forward, as did a control run of `70fb0b23`.

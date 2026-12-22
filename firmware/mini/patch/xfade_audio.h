@@ -201,25 +201,21 @@ static inline XF_AUDIO_THUMB uint32_t xf_audio_room(const xf_audio *s) {
 /* Software SC is applied exactly once, including sample 0, before publication.
  * Entire input is atomic at the call boundary: 0 means retry without advancing.
  * Copies may wrap, but publication is last; no invented padding samples. */
-/* Normalize packed signed LE codec PCM before applying source Q15 gain. */
+/* Normalize packed signed LE codec PCM before applying source Q15 gain.
+ * Runs per sample for 24 and 32-bit codecs, so it stays in 32-bit
+ * arithmetic. Align the sample to bit 31, then round half
+ * away from zero. */
 static inline XF_AUDIO_THUMB int16_t xf_audio_pcm(const uint8_t *p,uint32_t bits,uint64_t *clips) {
+    if(bits==16u)return (int16_t)(p[0]|(p[1]<<8));
     if(bits==8u)return (int16_t)((int8_t)*p*256);
-    uint32_t raw=(uint32_t)p[0]|((uint32_t)p[1]<<8);
-    if(bits==16u)return (int16_t)raw;
-    raw|=(uint32_t)p[2]<<16;
-    if(bits==32u)raw|=(uint32_t)p[3]<<24;
-    else if(raw&0x800000u)raw|=0xff000000u;
-    int64_t v=(int32_t)raw;
-    int negative=v<0;
-    if(negative)v=-v;
-    uint32_t shift=bits-16u;
-    v=(v+(1u<<(shift-1u)))>>shift;
-    if(negative)v=-v;
-    if(v>32767 || v< -32768) {
+    uint32_t low=0;
+    if(bits==32u)low=*p++;
+    int32_t v=(int32_t)(low|((uint32_t)p[0]<<8)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<24));
+    if(v>0x7fff7fff) {
         if(*clips!=UINT64_MAX)(*clips)++;
-        v=v>32767?32767:-32768;
+        return 32767;
     }
-    return (int16_t)v;
+    return (int16_t)((v+0x8000+(v>>31))>>16);
 }
 static inline XF_AUDIO_THUMB int xf_audio_publish_format(xf_audio *s, int16_t *arena,
                                   const void *input, uint32_t frames,uint32_t channels,uint32_t bits) {

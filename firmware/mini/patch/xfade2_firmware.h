@@ -518,6 +518,9 @@ static void __attribute__((target("thumb"),noinline)) xf2_track(void *player,uin
         } else {
             /* Clear any unused XHNG on track change so it cannot affect later tracks. */
             XF_XHNG=0;
+            /* The last song was still decoding, so the user skipped it. The
+             * guard is for songs that end by themselves at once. */
+            if((((0x3fu<<XF2_DTAG_SOURCE_WAIT)|(1u<<XF2_DTAG_STOPPED))>>XF2_PD.decode_exit_tag)&1u)g_xf2_adv_n=1u;
             uint32_t now=PP5020_USEC_TIMER;
             uint32_t d1=now-g_xf2_adv_t[1], d0=g_xf2_adv_t[1]-g_xf2_adv_t[0];
             if(g_xf2_adv_n>=3u && d1<=XF2_STALL_US && d0<=XF2_STALL_US-d1) {
@@ -844,12 +847,16 @@ void hook_xf2_clock(uint8_t *engine,uint32_t samples) {
     if(g_xf2_busy)samples=g_xf2_bytes/4u;
     ((void(*)(uint8_t *,uint32_t))0x1204f8u)(engine,samples);
 }
-void __attribute__((target("thumb"),noinline)) xf2_worker_done(void) {
+void __attribute__((target("thumb"),noinline)) xf2_worker_done(uint8_t *q) {
     if(g_xf2_stock_loop)g_xf2_worker_at=PP5020_USEC_TIMER;
     xf2_core_mark(1u);
     if(g_xf2_busy) {
-        uint8_t *engine=g_last_engine;
-        if(engine)(*(uint32_t *)(engine+0x1954u))++;
+        /* The queue's own back pointer never changes. g_last_engine is cached
+         * and written by the COP: read stale as 0, no block was counted, 32
+         * filled the queue and DMA never started (fault 23 on a shuffle). */
+        uint8_t *engine=*(uint8_t **)(q+0x5cu);
+        (*(uint32_t *)(engine+0x1954u))++;
+        XF2_COP[5]++;
         /* Publish only after pack/commit. A replacement slot releases
          * the fence, even when a probe already advanced the reader. */
         if(XF2_A.starved==2u && !XF2_COP[7])XF2_T.coverage.fault++;
@@ -862,7 +869,7 @@ void __attribute__((target("thumb"),noinline)) xf2_worker_done(void) {
     }
 }
 __attribute__((naked)) void hook_xf2_done(void) {
-    __asm__ volatile("push {r0-r3,ip,lr}\nbl xf2_worker_done\npop {r0-r3,ip,lr}\nmov r0,#0\nldr pc,=0x151470\n.ltorg\n");
+    __asm__ volatile("push {r0-r3,ip,lr}\nmov r0,r4\nbl xf2_worker_done\npop {r0-r3,ip,lr}\nmov r0,#0\nldr pc,=0x151470\n.ltorg\n");
 }
 static void __attribute__((target("thumb"),noinline)) xf2_quiesce(void) {
     uint32_t start=PP5020_USEC_TIMER;
@@ -991,7 +998,9 @@ static void __attribute__((target("thumb"),noinline)) xf2_start_dma(uint8_t *eng
         uint32_t irq=xf2_irq();xf2_event_record(8);xf2_restore(irq);
     }
     if(xf2_fs_hooks_armed() && !xf2_dma_starved(engine) && state!=1u && state!=2u) {
-        int32_t primed = *(int32_t *)(engine+0x1954u);
+        /* Blocks queued since DMA last stopped, uncached. engine+1954 shares
+         * a cache line with fields that both cores write. */
+        int32_t primed = (int32_t)XF2_COP[5];
         int eof = xf_audio_current(&XF2_A)->eof != 0u;
         if(!*(uint32_t *)(engine+0x1940u)) {
             int32_t need = eof ? 1 :
@@ -1026,7 +1035,9 @@ static uint32_t __attribute__((target("thumb"),noinline)) xf2_native_decline_rea
     if(!entry || !entry->samplecount)return XF2_DECLINE_NO_ENTRY;
     if(!g_scratch_buf)return XF2_DECLINE_NO_SCRATCH;
     if(!packet || packet>MAX_FRAME_BYTES)return XF2_DECLINE_BAD_PACKET;
-    if(*codec!=0x2398cu && *codec!=0x21744u && *codec!=0x2237cu && *codec!=ALAC_CODEC_VTABLE)return XF2_DECLINE_UNSUPPORTED_CODEC;
+    /* The five decoder classes in OSOS: MP3 20dd8, AIFF 21744, WAV 2237c,
+     * AAC 2398c, Apple Lossless 24460. */
+    if(*codec-0x20dd8u>ALAC_CODEC_VTABLE-0x20dd8u)return XF2_DECLINE_UNSUPPORTED_CODEC;
     if(engine[0x2e48u]!=1u && engine[0x2e48u]!=2u)return XF2_DECLINE_BAD_CHANNELS;
     uint8_t bits=engine[0x2e49u];
     if(bits!=8u && bits!=16u && bits!=24u && bits!=32u)return XF2_DECLINE_BAD_BITS;
@@ -1091,6 +1102,9 @@ static int __attribute__((target("thumb"),noinline)) xf2_decode(uint8_t *engine,
     if(end<=actual_begin)return 1;
     int stopped=0,seek=0;
 start_source:
+    /* Count from zero only while DMA is stopped. A song that begins during a
+     * pause must keep its count, or a full queue could never resume. */
+    if(!*(uint32_t *)(engine+0x1940u))XF2_COP[5]=0;
     for(uint32_t spins=0;;spins++) {
         if(!xf2_fs_hooks_armed() || g_xf2_stock_track)goto handback;
         if(xf2_source_begin((uint32_t)((end-actual_begin)/frame_bytes),rate,channels,g_xfade_next_ok && (g_last_menu_mask&MENU_BIT_CROSSFADE),g_has_next_track)) {
@@ -1132,8 +1146,8 @@ start_source:
         }
         if(flight && (ready || codec_is_frame_ready(codec))) {
             ready=0;
-            /* MP3/ALAC Decode return synchronously after their DSP leaf; unlike
-             * AAC they publish their codec-local count on this CPU. */
+            /* Only AAC writes back its PCM in the publication hook. The
+             * others need it here, on the core that decoded the frame. */
             if(*codec!=0x2398cu)xf2_cache_flush();
             uint64_t from=decoded,to=decoded+packet;decoded=to;
             uint64_t lo=from<begin?begin:from,hi=to>end?end:to;
@@ -1287,6 +1301,36 @@ static int __attribute__((target("thumb"))) xf2_usb_range(uint32_t addr,uint32_t
     return addr>=base && len<=sizeof(g_xf2_telem) && addr-base<=sizeof(g_xf2_telem)-len;
 #endif
 }
+/* 10ce60: B needs another codec. Stock flushes the output queue, stops its
+ * channel and clears engine+1940 before it reopens. A still plays from the
+ * arena here, so that cut it off and nothing restarted DMA. Skip all three
+ * during a join. */
+__attribute__((naked)) void hook_xf2_codec_change(void) {
+    __asm__ volatile("ldr r1,=g_xf2_active\nldr r1,[r1]\nldr r2,=g_seamless_active\nldrb r2,[r2]\n"
+                     "cmp r1,#0\ncmpne r2,#0\nldrne pc,=0x10ce6c\nldr pc,=0x14e8b8\n.ltorg\n");
+}
+/* d3fa0: the MP3 opener flushes and then switches off the COP cache, since its
+ * decoder runs from IRAM. Our copy and gain loop runs from SDRAM: 7 times
+ * slower that way, so MP3 reached 75% of real time. Report "no cache device"
+ * while armed, which skips both calls. AAC always runs with the cache on. */
+__attribute__((naked)) void hook_xf2_keep_cache(void) {
+    __asm__ volatile("ldr r3,=g_xf2_host_state\nldr r3,[r3]\ncmp r3,#2\nmoveq r0,#1\nmoveq pc,lr\n"
+                     "ldr pc,=0x20b60\n.ltorg\n");
+}
+/* 11a640/11a724: one file parser, and a second open fails at once. A skip
+ * posts the old decoder's close to the parser task, then opens the next song
+ * from the queue task. With the output worker running the open could win; it
+ * failed and the player moved one song too far. Both sites run on the CPU
+ * outside the parser task, so let it finish: 60 sleeps at most. */
+uint32_t __attribute__((target("thumb"),noinline)) xf2_parser_wait(volatile uint32_t *busy) {
+    for(uint32_t n=60;n && *busy && xf2_fs_hooks_armed();n--)
+        xf2_os_sleep(5u);
+    return *busy;
+}
+__attribute__((naked)) void hook_xf2_parser_busy(void) {
+    __asm__ volatile("push {r0,r2,r3,ip,lr}\nsub sp,sp,#4\nbl xf2_parser_wait\nmov r1,r0\n"
+                     "add sp,sp,#4\npop {r0,r2,r3,ip,pc}\n");
+}
 static int __attribute__((target("thumb"),noinline)) xf2_fallback_drain(uint8_t *engine,uint32_t *codec,const gapless_entry_t *entry,uint32_t packet) {
     int native=xf2_native_ok(engine,codec,entry,packet);
     int match=xf_decoder_format_match(g_xf2_history.rate,g_xf2_history.channels,
@@ -1364,6 +1408,8 @@ static void __attribute__((target("thumb"),noinline)) xf2_drain(uint8_t *engine)
 }
 void __attribute__((target("thumb"),noinline)) xf2_before_setup(uint8_t *engine) {
     if(!xf2_fs_hooks_armed())return;
+    /* The CPU changed policy and queue flags since this core last read them. */
+    xf2_cache_flush();
     if(!g_xf2_opening) {
         g_xf2_open_at=PP5020_USEC_TIMER;
         g_xf2_opening=1;

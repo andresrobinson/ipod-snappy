@@ -27,7 +27,11 @@
 
 /* The OSOS load itself revokes authorization before any task can run.
  * force_bss_init also resets it explicitly, even without an image reload. */
-static volatile uint8_t g_xf2_host_state __attribute__((section(".data.host_arm"))) = XF2_HOST_IDLE;
+/* Word 7 of the uncached watch line. It used to share a cache line with
+ * g_boot_inited: a COP that had run any hook while idle kept IDLE and played
+ * the first songs after ARME through stock ("disarmed"). */
+extern volatile uint8_t g_xf2_host_state;
+__asm__(".equ g_xf2_host_state, xf2_watch_line + 0x1400001c\n.global g_xf2_host_state");
 volatile uint8_t g_xf2_host_boot_failed __attribute__((section(".bss.host_arm")));
 static volatile uint8_t g_xf2_ui_menu_up;
 static volatile uint32_t g_xf2_ui_ready_deadline;

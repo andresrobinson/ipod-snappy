@@ -11,7 +11,7 @@ import sys
 
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_CODE
 from unicorn.arm_const import (UC_CPU_ARM_TI925T, UC_ARM_REG_CPSR, UC_ARM_REG_LR,
-                               UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R4, UC_ARM_REG_SP)
+                               UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R4, UC_ARM_REG_R8, UC_ARM_REG_SP)
 
 build = Path(sys.argv[1] if len(sys.argv) > 1 else 'build/mini/xf2')
 image = (build / 'image.osos.bin').read_bytes()
@@ -205,8 +205,11 @@ def playback(legacy, controls=False):
     for i, samples in enumerate((1024, 1024, 864)):
         put(slots + 16*i + 8, 9)
         put(sym['g_xf2_busy'], 1)
-        put(sym['g_last_engine'], engine)
+        # The CPU can hold a stale 0 here; a shuffle start on 652d2894 did, so
+        # no block was counted and DMA never started. Count through the queue.
+        put(sym['g_last_engine'], 0)
         put(sym['g_xf2_bytes'], samples * 4)
+        cpu.reg_write(UC_ARM_REG_R4, queue)
         call(0x151468, 0x151470, engine)
     assert read(engine + 0x1954) == 3 and read(engine + 0x2e08) == 2912
     call(sym['xf2_start_dma'] | 1, stop, engine, queue)
@@ -429,6 +432,20 @@ def runaway_skip():
     disarm_pc = sym['xf2_host_scsi_disarm'] | (1 if (read(sym['xf2_host_scsi_disarm']) >> 28) != 0xe else 0)
     call(disarm_pc, stop)
     assert read(watch + 12) == 0 and cpu.mem_read(host, 1)[0] == 0
+
+    # User skips: the last song was still decoding (poll_cmd) or was stopped. Six in
+    # 1.5 s must not count as runaway (0bcac4cb disarmed on the third).
+    exit_tag = sym['g_xf2_prod_diag'] + 80
+    arm_with_xhng(0x300000)
+    for idx in range(6):
+        put(exit_tag, 13 if idx & 1 else 8)
+        put(timer, 0x300000 + 250000 * idx)
+        put(track_obj + 0xe0, 0x3001 + idx)
+        call(sym['xf2_track'] | 1, stop, 0, ctrl)
+        put(sym['g_dev_ctl'] + 24, 0x3001 + idx)
+        assert cpu.mem_read(host, 1)[0] == 2 and read(0x4001ff34) == 0, f'skip {idx} disarmed'
+    put(exit_tag, 11)
+    call(disarm_pc, stop)
 
     # 3. Runaway-skip guard: >2 advances within 3 s across timer wrap disarms + records 0x18.
     start = 0xffff0000
@@ -2089,6 +2106,17 @@ def stock_owned_and_ownership_tests():
         cpu.reg_write(reg, val)
     cpu.emu_start(sym['xf2_native_decline_reason'] | 1, stop, count=100000)
     assert cpu.reg_read(UC_ARM_REG_R0) == 0, f'expected native OK (0), got decline={cpu.reg_read(UC_ARM_REG_R0)}'
+    # Every stock decoder class must be admitted: MP3 (20dd8) was missing.
+    vtable = read(codec)
+    for vt, frame, want in [(0x20dd8, 4608, 0), (0x21744, 4096, 0), (0x2237c, 4096, 0), (0x2398c, 4096, 0),
+                            (0x24460, 16384, 0), (0x24800, 4096, 8)]:
+        put(codec, vt)
+        for reg, val in [(UC_ARM_REG_CPSR, 0x13), (UC_ARM_REG_SP, 0xf00000), (UC_ARM_REG_LR, stop),
+                         (UC_ARM_REG_R0, engine), (UC_ARM_REG_R1, codec), (UC_ARM_REG_R2, mfil), (UC_ARM_REG_R3, frame)]:
+            cpu.reg_write(reg, val)
+        cpu.emu_start(sym['xf2_native_decline_reason'] | 1, stop, count=100000)
+        assert cpu.reg_read(UC_ARM_REG_R0) == want, f'decoder {vt:#x}: decline={cpu.reg_read(UC_ARM_REG_R0)}'
+    put(codec, vtable)
 
     # Verify XF2D reports native ownership when xf2_decode admits the track
     cpu.mem_write(sym['g_xf2_track_owner'], bytes([1]))
@@ -4872,7 +4900,7 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
 
     # Verify 120 ms fallback cap starts DMA at 2 blocks when decode is slow
     put(engine + 0x1940, 0)
-    put(engine + 0x1954, 2)
+    put((sym['g_xf2_cop'] | UC) + 20, 2)
     put(sym['g_xf2_prime_start_us'], now_us - 50_000)
     put(timer, now_us)
     call(sym['xf2_start_dma'] | 1, stop, engine, queue)
@@ -7099,6 +7127,7 @@ def repo057_usb_priority_and_wait_loop_check():
         cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
         cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
         cpu.reg_write(UC_ARM_REG_LR, stop)
+        cpu.reg_write(UC_ARM_REG_R0, q)
         cpu.emu_start(sym['xf2_worker_done'] | 1, stop, count=20000)
         advance_time(1_500)  # 1.5 ms worker CPU time
         return False
@@ -7482,7 +7511,7 @@ def cop_cache_and_cop_trip():
     assert cached(0x10379b00) and cached(0x00379b00) and not cached(0x144a8858)
 
     # 2. Every cell the two cores hand to each other must bypass both caches.
-    for name in ('g_xf2_uc', 'g_xf2_sync_uc', 'g_xf2_prod_diag_uc'):
+    for name in ('g_xf2_uc', 'g_xf2_sync_uc', 'g_xf2_prod_diag_uc', 'g_xf2_host_state'):
         assert not cached(sym[name]), f'{name} at {sym[name]:#x} is cached'
     raw = image[0x33f000:sym['xf2_watch_line']]
     shared = [(sym[n], sym[n] + 32) for n in ('g_xf2_cop', 'g_xf2_dma_diag', 'xf2_watch_line', 'xf2_cop_watch')]
@@ -7541,6 +7570,83 @@ def cop_cache_and_cop_trip():
     print('PASS COP reads shared flags past its cache; a COP fault restarts through the CPU')
 
 
+
+def codec_change_keeps_output():
+    """AAC to MP3 on ec3df2c3 (fault 23): stock flushed the queue and stopped the
+    channel at 10ce60 with 3.5 s of the current song left, and DMA never ran again."""
+    engine, q = 0x800000, 0x810000
+    for active, seamless, flushes, started in [(1, 1, 0, 1), (0, 0, 1, 0), (1, 0, 1, 0), (0, 1, 1, 0)]:
+        put(sym['g_xf2_active'], active)
+        put(sym['g_seamless_active'], seamless)
+        put(q + 0x5c, engine)
+        put(engine + 0x1940, 1)
+        cpu.reg_write(UC_ARM_REG_R8, engine + 0x1000)
+        seen = []
+
+        def flush(uc, addr, length, user):
+            seen.append(uc.reg_read(UC_ARM_REG_R0))
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+        hook = cpu.hook_add(UC_HOOK_CODE, flush, begin=0x14e8b8, end=0x14e8b8)
+        call(0x10ce60, 0x10ce6c, q, limit=200)
+        cpu.hook_del(hook)
+        assert seen == [q] * flushes, (active, seamless, seen)
+        assert read(engine + 0x1940) == started, (active, seamless)
+    put(sym['g_xf2_active'], 0)
+    put(sym['g_seamless_active'], 0)
+    print('PASS a codec change during a join keeps the output queue and DMA running')
+
+
+def skip_waits_for_parser_close():
+    """Skips on 3574bcec moved two songs: the next open found the parser of the
+    stopped song still open and failed. Stock and disarmed keep failing at once."""
+    flag, armed = 0x1451d654, sym['g_xf2_host_state']
+    before = read(armed)
+    for site in (0x11a640, 0x11a724):
+        # state, naps until the close lands (None: never), naps taken, flag seen
+        for state, closes, naps, seen in [(2, 3, 3, 0), (2, 0, 0, 0), (2, None, 60, 1), (0, None, 0, 1)]:
+            put(armed, state)
+            put(flag, 0 if closes == 0 else 1)
+            slept = []
+
+            def nap(uc, addr, length, user):
+                slept.append(uc.reg_read(UC_ARM_REG_R0))
+                if len(slept) == closes:
+                    put(flag, 0)
+                uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+            hook = cpu.hook_add(UC_HOOK_CODE, nap, begin=0x9155c, end=0x9155c)
+            call(site, site + 4, flag, limit=20000)
+            cpu.hook_del(hook)
+            assert len(slept) == naps, (hex(site), state, closes, len(slept))
+            assert cpu.reg_read(UC_ARM_REG_R1) == seen, (hex(site), state, closes)
+            assert cpu.reg_read(UC_ARM_REG_R0) == flag
+    put(flag, 0)
+    put(armed, before)
+    print('PASS a skip waits for the previous song\'s parser to close')
+
+
+def mp3_keeps_the_cache():
+    """An MP3 played at 75% speed: its opener had switched off the COP cache."""
+    armed = sym['g_xf2_host_state']
+    before = read(armed)
+    for state, calls, result in [(2, 0, 1), (0, 1, 0), (1, 1, 0)]:
+        put(armed, state)
+        seen = []
+
+        def lookup(uc, addr, length, user):
+            seen.append(uc.reg_read(UC_ARM_REG_R1))
+            uc.reg_write(UC_ARM_REG_R0, 0)
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+        hook = cpu.hook_add(UC_HOOK_CODE, lookup, begin=0x20b60, end=0x20b60)
+        call(0xd3fa0, 0xd3fa4, 0x800000, 5, limit=200)
+        cpu.hook_del(hook)
+        assert (seen, cpu.reg_read(UC_ARM_REG_R0)) == ([5] * calls, result), (state, seen)
+    put(armed, before)
+    print('PASS an MP3 keeps the decoder core cache on while armed')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -7567,3 +7673,6 @@ if not baseline:
     repo057_usb_priority_and_wait_loop_check()
     worker_poll_without_wake()
     cop_cache_and_cop_trip()
+    codec_change_keeps_output()
+    skip_waits_for_parser_close()
+    mp3_keeps_the_cache()
