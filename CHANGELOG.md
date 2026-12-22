@@ -1,5 +1,9 @@
 # Release notes
 
+## Sync
+
+- Replace Apple Lossless tracks on the player with their cached AAC or MP3 copy. Keep Likes, play counts and playlists. Tracks outside the manifest or without a cached copy are left alone.
+
 ## Documentation
 
 - Check documentation in Git hooks and on each push and pull request. List all five [build output hashes](README.md#build-output-hashes) and distinguish Mini XF2 recovery from fault retention.

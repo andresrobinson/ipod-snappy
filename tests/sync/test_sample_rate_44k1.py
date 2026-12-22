@@ -591,6 +591,107 @@ class TestInplaceReplacementDryRunAndAudits(unittest.TestCase):
             self.assertTrue(post_man_audit["ok"])
             self.assertEqual(post_man_audit["non_44100_count"], 0)
 
+    def _make_track3_lossless(self, env: dict, *, title: str | None = None) -> Path:
+        """Swap Steady 44k on the iPod for an Apple Lossless file, as Finder leaves a quiet one."""
+        dev = env["mount"] / "iPod_Control" / "Music" / "F00" / "BB03.m4a"
+        wav = env["mount"].parent / "w44_3.wav"
+        _encode_fixture(wav, dev, codec="alac")
+        libgpod, glib = sync_ipod.load_libgpod()
+        err = ctypes.POINTER(sync_ipod.GError)()
+        db = libgpod.itdb_parse(str(env["mount"]).encode(), ctypes.byref(err))
+        try:
+            node = ctypes.POINTER(sync_ipod.GList).from_address(db)
+            while node:
+                tr = ctypes.cast(node.contents.data, ctypes.POINTER(sync_ipod.Itdb_Track)).contents
+                if sync_ipod.cstr(tr.title) == "Steady 44k":
+                    tr.filetype = glib.g_strdup(b"Apple Lossless audio file")
+                    tr.size = dev.stat().st_size
+                    tr.bitrate = 75
+                    if title:
+                        tr.title = glib.g_strdup(title.encode())
+                node = node.contents.next
+            self.assertTrue(libgpod.itdb_write(db, ctypes.byref(err)))
+        finally:
+            libgpod.itdb_free(db)
+        return dev
+
+    def _run(self, env: dict, **over) -> str:
+        args = dict(
+            mount=str(env["mount"]), device="video", manifest=str(env["manifest"]),
+            cache_dir=str(env["cache"]), staging_dir="", backup_dir=str(env["backups"]),
+            artwork=False, init_model="", ipod_name="TestPod", no_genre_update=False,
+            no_soundcheck=False, liked_tsv="", likes_inbox="", clear_device_only_likes=False,
+            preserve_device_rating=[], remove_loved_playlist=False, prune=False,
+            no_generated_playlists=True, replace_only=True, dry_run=False,
+            playcount_state_dir=str(env["mount"].parent / "plays"),
+            likes_baseline_dir=str(env["mount"].parent / "likes"),
+        )
+        args.update(over)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sync_ipod.sync_ipod(argparse.Namespace(**args))
+        return buf.getvalue()
+
+    def _tracks(self, env: dict) -> tuple[dict, dict]:
+        libgpod, _ = sync_ipod.load_libgpod()
+        err = ctypes.POINTER(sync_ipod.GError)()
+        db = libgpod.itdb_parse(str(env["mount"]).encode(), ctypes.byref(err))
+        types = {}
+        node = ctypes.POINTER(sync_ipod.GList).from_address(db)
+        while node:
+            tr = ctypes.cast(node.contents.data, ctypes.POINTER(sync_ipod.Itdb_Track)).contents
+            types[sync_ipod.cstr(tr.title)] = sync_ipod.cstr(tr.filetype)
+            node = node.contents.next
+        snap = sync_ipod.snapshot_device_tracks(libgpod, db)
+        libgpod.itdb_free(db)
+        return snap, types
+
+    def test_lossless_track_is_replaced_from_the_cache(self):
+        # A normal sync and a replacement-only sync, from an AAC or a lossless cached copy.
+        for replace_only, lossless_cache in ((True, False), (False, False), (True, True)):
+            with self.subTest(replace_only=replace_only, lossless_cache=lossless_cache), \
+                    tempfile.TemporaryDirectory() as td:
+                env = self._setup_ipod_with_48k_and_44k(Path(td))
+                dev = self._make_track3_lossless(env)
+                cached = env["cache"] / "Beta/Album Two/01 Steady 44k.m4a"
+                if lossless_cache:
+                    shutil.copy2(dev, cached)
+                before, types = self._tracks(env)
+                self.assertEqual(types["Steady 44k"], "Apple Lossless audio file")
+                sha = sync_ipod.sha256_file(str(dev))
+
+                dry = self._run(env, replace_only=replace_only, dry_run=True)
+                self.assertIn("Apple Lossless on device: 1 to replace", dry)
+                self.assertEqual(sync_ipod.sha256_file(str(dev)), sha)
+
+                self._run(env, replace_only=replace_only)
+                after, types = self._tracks(env)
+                self.assertEqual(types["Steady 44k"], "AAC audio file")
+                self.assertTrue(sync_ipod.probe_audio_stream(str(dev))[1].startswith("mp4a"))
+                if not lossless_cache:
+                    self.assertEqual(sync_ipod.sha256_file(str(dev)), sync_ipod.sha256_file(str(cached)))
+                self.assertEqual(sync_ipod.verify_preservation_audit(before, after, strict_all=replace_only), [])
+                key = next(k for k, v in before.items() if v["title"] == "Steady 44k")
+                for field in ("dbid", "rating", "playcount", "playlists", "ipod_path"):
+                    self.assertEqual(after[key][field], before[key][field], field)
+
+                again = self._run(env, replace_only=replace_only, dry_run=True)
+                self.assertNotIn("Apple Lossless on device", again)
+
+    def test_lossless_track_without_a_source_or_outside_the_manifest_is_left_alone(self):
+        for title in (None, "Only On The iPod"):
+            with self.subTest(title=title), tempfile.TemporaryDirectory() as td:
+                env = self._setup_ipod_with_48k_and_44k(Path(td))
+                dev = self._make_track3_lossless(env, title=title)
+                sha = sync_ipod.sha256_file(str(dev))
+                if title is None:
+                    (env["cache"] / "Beta/Album Two/01 Steady 44k.m4a").unlink()
+                out = self._run(env)
+                self.assertEqual("1 without a source (left as is)" in out, title is None)
+                self.assertIn("Replaced 2 track(s)", out)
+                self.assertEqual(sync_ipod.sha256_file(str(dev)), sha)
+                self.assertEqual(self._tracks(env)[1][title or "Steady 44k"], "Apple Lossless audio file")
+
     def test_preservation_audit_fails_and_restores_backup_on_rating_or_playcount_drift(self):
         with tempfile.TemporaryDirectory() as td:
             env = self._setup_ipod_with_48k_and_44k(Path(td))

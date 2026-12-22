@@ -1596,6 +1596,15 @@ def probe_audio_stream(path: str, ffmpeg: str = "ffmpeg") -> tuple[int, str]:
     return (sr, codec)
 
 
+def is_lossless_entry(filetype: str | None) -> bool:
+    """True for a device track the database lists as Apple Lossless.
+
+    Finder leaves files below its target bit rate alone, so a near-silent
+    lossless track can reach the iPod unconverted.
+    """
+    return "apple lossless" in (filetype or "").lower()
+
+
 def cache_ext_for_source(src_path: str, sample_rate: int) -> str:
     """Return target cache extension: .mp3 only for 44.1 kHz MP3s; .m4a for everything else."""
     if src_path.lower().endswith(".mp3") and int(sample_rate) == TARGET_SAMPLE_RATE:
@@ -2665,6 +2674,7 @@ def sync_ipod(args: argparse.Namespace) -> None:
         replaced_ptrs: set[int] = set()
         replacement_plan: list[dict] = []
         missing_replacements: list[str] = []
+        missing_lossless: list[str] = []
 
         c_rep = ctypes.POINTER(GList).from_address(db)
         while c_rep:
@@ -2694,12 +2704,14 @@ def sync_ipod(args: argparse.Namespace) -> None:
             needs_rate_fix = (cur_sr > 0 and cur_sr != TARGET_SAMPLE_RATE) or (
                 replace_only and cur_sr != TARGET_SAMPLE_RATE
             )
+            # Only manifest tracks: other lossless files on the iPod are the user's.
+            needs_codec_fix = bool(it_match) and is_lossless_entry(cstr(tr_r.filetype))
             needs_staged_swap = bool(
                 staged_hit
                 and os.path.isfile(staged_hit)
                 and (cur_sr != TARGET_SAMPLE_RATE or int(tr_r.size) != os.path.getsize(staged_hit))
             )
-            if not (needs_rate_fix or needs_staged_swap):
+            if not (needs_rate_fix or needs_staged_swap or needs_codec_fix):
                 continue
 
             src_candidate = staged_hit
@@ -2717,15 +2729,16 @@ def sync_ipod(args: argparse.Namespace) -> None:
 
             cur_ip = cstr(tr_r.ipod_path)
             if not src_candidate or not os.path.isfile(src_candidate):
-                missing_replacements.append(
-                    f"{cstr(tr_r.artist)} - {cstr(tr_r.album)} - {cstr(tr_r.title)} (sr={cur_sr}, path={cur_ip})"
-                )
+                label = f"{cstr(tr_r.artist)} - {cstr(tr_r.album)} - {cstr(tr_r.title)} (sr={cur_sr}, path={cur_ip})"
+                # A 44.1 kHz lossless track still plays, so report it and go on.
+                (missing_replacements if needs_rate_fix else missing_lossless).append(label)
                 continue
 
             src_sr = read_audio_sample_rate(src_candidate)
             effective_src = src_candidate
             on_fly_transcode = False
-            if src_sr is not None and src_sr != TARGET_SAMPLE_RATE:
+            src_lossless = needs_codec_fix and probe_audio_stream(src_candidate)[1].lower().startswith(("alac", "flac", "pcm"))
+            if src_lossless or (src_sr is not None and src_sr != TARGET_SAMPLE_RATE):
                 on_fly_transcode = True
                 if not dry_run:
                     conv_dst = os.path.join(art_tmp_dir, f"conv44k1_{int(tr_r.id)}.m4a")
@@ -2754,6 +2767,7 @@ def sync_ipod(args: argparse.Namespace) -> None:
                 "title": cstr(tr_r.title),
                 "old_sr": cur_sr,
                 "new_sr": TARGET_SAMPLE_RATE,
+                "lossless": needs_codec_fix,
                 "old_ipod_path": cur_ip,
                 "new_ipod_path": new_ip,
                 "same_path": cur_ip == new_ip,
@@ -2769,6 +2783,15 @@ def sync_ipod(args: argparse.Namespace) -> None:
                 "playlists": snap_entry.get("playlists", ()),
             })
 
+        lossless_cnt = sum(1 for r in replacement_plan if r["lossless"])
+        if lossless_cnt or missing_lossless:
+            print(
+                f"[{mode}] Apple Lossless on device: {lossless_cnt} to replace with the cached format, "
+                f"{len(missing_lossless)} without a source (left as is)",
+                flush=True,
+            )
+            for m_str in missing_lossless[:10]:
+                print(f"[{mode}]   [lossless-no-source] {m_str}", flush=True)
         if replacement_plan or missing_replacements or replace_only:
             same_path_cnt = sum(1 for r in replacement_plan if r["same_path"])
             liked_rep_cnt = sum(1 for r in replacement_plan if r["liked"])
@@ -3663,6 +3686,8 @@ def sync_ipod(args: argparse.Namespace) -> None:
         for rep in replacement_plan:
             rep_fs = ipod_path_to_fs(mount, rep["new_ipod_path"])
             f_sr = read_audio_sample_rate(rep_fs) if rep_fs else None
+            if rep["lossless"] and rep_fs and probe_audio_stream(rep_fs)[1].lower().startswith("alac"):
+                bad_sr_after.append(f"{rep['artist']} - {rep['album']} - {rep['title']} (still lossless)")
             if f_sr is not None and f_sr != TARGET_SAMPLE_RATE:
                 bad_sr_after.append(f"{rep['artist']} - {rep['album']} - {rep['title']} (file_sr={f_sr})")
         if bad_sr_after:
