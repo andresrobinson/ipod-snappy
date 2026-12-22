@@ -905,7 +905,7 @@ The current candidate, `ec3df2c3fa4dafd7bef375a2c91bb144b6ef95ba843b03216490088a
 - **A slightly short ending still fades.** Stock stops 30 AAC frames before the end of one test file, in encoded silence. A song may end up to 1 s before its declared length and keep its fade.
 - Uncached mixer state cost about 3% of decode speed. Reading per-chunk constants once restores it.
 
-Twelve device runs of three lab builds with the cache fix had no fast-forward hang; the previous lab build hung in 3 of 8. One run of the lab build of this code made 87 fast-forwards and all five song changes (three fades, two gapless joins) with no underrun or fault. The normal `ec3df2c3` image has not run on a device yet. Still open: the host sometimes gets no USB reply for about 6 s, until its own timeout and reset. Playback continues through it.
+Twelve device runs of three lab builds with the cache fix had no fast-forward hang; the previous lab build hung in 3 of 8. One run of the lab build of this code made 87 fast-forwards and all five song changes (three fades, two gapless joins) with no underrun or fault. The normal `ec3df2c3` image then passed on a device: a 12 s pause, resume and disarm, and four runs in a row of five song changes each (12 fades, 8 gapless joins, 359 fast-forwards) with no hang or fault. All four used the same six AAC songs. Still open: the host sometimes gets no USB reply for about 6 s, until its own timeout and reset. Playback continues through it. It was seen in five of the 13 runs with the telemetry recorder and in none of the four without it.
 
 `XF2_FREEZE_DIAG` images let the host read all memory and must never be released. Both published images are unchanged.
 

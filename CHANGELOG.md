@@ -32,7 +32,7 @@
 
 ## Mini 0.5.2
 
-- Mini XF2 test candidate `ec3df2c3`: fix the hang in fast-forward. State shared by the two cores was cached on the COP, and a fault raised there could not restart the player. Shorten the fade when the next song opens late instead of stalling, and still fade a song that ends up to 1 s early. A lab build of this code completed five song changes in a row on a device.
+- Mini XF2 test candidate `ec3df2c3`: fix the hang in fast-forward. State shared by the two cores was cached on the COP, and a fault raised there could not restart the player. Shorten the fade when the next song opens late instead of stalling, and still fade a song that ends up to 1 s early. On a device it completed four runs of five song changes, 12 fades and 8 gapless joins, with no hang or fault.
 - Mini XF2 test candidate `724caaab`: stop the watchdog from rebooting a paused player, and give a stuck USB reply 12 s instead of 3 s. Add the lab-only `XF2_FREEZE_DIAG` switch, which copies memory out of a hung player. The first crossfade between two songs completed on a device.
 - Mini XF2 test candidate `619b1885`: poll the output worker only when no decoder is left to wake it, with a real 10 ms sleep, and let stock messages go first. Its device run hung in a fast-forward, as did a control run of `70fb0b23`.
 - Mini XF2 test candidate `bcf1d9d3`: close the codec at the end of a native track so the next one can open, and poll the output worker every 10 ms while XF2 is active instead of relying on a wake from the other core. Remove `xf2_pump_worker()`. Check the codec close and the polling worker in the Unicorn models. Its device run froze in a fast-forward after 9 s: the sleep argument is milliseconds, so the worker woke about 850 times a second.
