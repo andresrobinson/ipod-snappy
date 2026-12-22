@@ -12,7 +12,11 @@ static void schedule(unsigned trial,int late) {
     xf_audio s;xf_audio_init(&s,trial+1u);
     int16_t *arena=calloc(XF_AUDIO_CAP*2u,sizeof(int16_t));assert(arena);
     int16_t in[2048],out[2048];
+#ifdef XF_HOST_DEVICE_SIZES
+    const uint32_t ends[]={700000,750000,670000}; /* over twice the 6 s fade */
+#else
     const uint32_t ends[]={400000,450000,370000};
+#endif
     uint32_t rate=trial&1u?48000u:44100u;
     uint32_t made=0,producer=0,consumer=0,heard=0,steps=0,stall=0;
     while(consumer<3u) {
@@ -100,6 +104,13 @@ static void short_tail(uint32_t missing,int fades) {
     free(arena);free(in);
 }
 int main(void) {
+#ifdef XF_HOST_DEVICE_SIZES
+    /* Any Crossfade choice, with the buffer the player has. */
+    assert(XF_ARENA_BYTES==1517056u && XF_A_RUNWAY_FRAMES<=XF_AUDIO_CAP);
+    assert(XF_A_RUNWAY_FRAMES>=44100u*(XF_FADE_SEC+2u));
+    for(unsigned i=0;i<64;i++){schedule(i,0);schedule(i+64,1);}
+    return 0;
+#endif
     late_open(0,88200,0);late_open(20000,68200,0);late_open(77175,11025,0);
     late_open(77175+3000,11025,3000);late_open(200000,11025,XF_HOLD_MAX);
     short_tail(28516,1);short_tail(44100,1);short_tail(44101,0);

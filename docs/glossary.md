@@ -15,5 +15,5 @@
 
 ## Testing
 
-- **[XF2](mini.md#experimental-mixer--xf2)** is the experimental Mini crossfade mixer. It can hang and requires supervised testing. It is separate from the release and tools-only builds.
+- **[XF2](mini.md#experimental-mixer--xf2)** is the experimental Mini crossfade mixer. A fault restarts the player. It is separate from the release and tools-only builds.
 - **[Gates](testing.md)** are checks that must pass before moving on. For example, two builds must match the published hashes, and a device test must leave ratings and settings intact.

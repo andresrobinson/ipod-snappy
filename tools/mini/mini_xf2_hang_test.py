@@ -56,8 +56,10 @@ def arm():
     sg = xf.find_sg()
     status = xf.read_status(sg)
     if (not original or not idle(sg) or not status['ui_menu_up'] or
-            status['armed'] or status['arm_req'] or original != generation()):
-        raise RuntimeError('Need unarmed, idle Main Menu with UI ready')
+            original != generation()):
+        raise RuntimeError('Need idle Main Menu with UI ready')
+    if status['armed']:  # Crossfade is on, so it armed itself
+        return original, sg
     ctl.sg_exec(sg, xf.vendor42(b'ARME'))
     while generation() == original:
         status = xf.read_status(sg)

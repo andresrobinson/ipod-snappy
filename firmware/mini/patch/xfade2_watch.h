@@ -1,6 +1,10 @@
 /* CPU IRQ supervisor. Use only boot-cleared state, never retained crumbs.
  * Progress on one task must not extend the deadline of another. */
 #define XF2_USB_STALL_US 12000000u
+/* Stock can hold the UI task for seconds while it sorts a long list. */
+#define XF2_UI_STALL_US 15000000u
+/* The supervisor itself did not run for this long: the player was asleep. */
+#define XF2_SLEEP_GAP_US 5000000u
 #ifdef XF2_FREEZE_DIAG
 #define XF2_STALL_US 20000000u
 #define XF2_AUDIO_STALL_US 18000000u
@@ -183,8 +187,25 @@ __attribute__((naked,noreturn,noinline)) void xf2_trip(unsigned cause_and_path _
 
 /* Record CPU/COP undefined-instruction, prefetch-abort or data-abort while
  * armed, then chain to stock 0x3b1f8 (REBT on CPU, event+sleep on COP). */
-static void __attribute__((used,target("thumb"),noinline)) xf2_record_abort(void) {
-    *xf2_fault_slot() = XF2_FAULT_TAG | XF_ABORT;
+__attribute__((naked,noinline)) void xf2_svc_regs(uint32_t *out __attribute__((unused))) {
+    __asm__ volatile("mrs r2,cpsr\nmsr cpsr_c,#0xd3\nstr sp,[r0]\nstr lr,[r0,#4]\nmsr cpsr_c,r2\nbx lr\n");
+}
+/* frame: stock's r0-r12 and the abort LR. Keep where it happened, and the
+ * first return addresses on the task's stack. */
+static void __attribute__((used,target("thumb"),noinline)) xf2_record_abort(const uint32_t *frame, uint32_t kind) {
+    volatile uint32_t *slot = xf2_fault_slot();
+    uint32_t svc[2], n = 7u;
+    *slot = XF2_FAULT_TAG | XF_ABORT;
+    xf2_svc_regs(svc);
+    slot[1] = XF2_DETAIL_TAG | XF_ABORT;
+    slot[2] = kind;
+    slot[3] = frame[13];
+    slot[4] = svc[1];
+    slot[5] = frame[0];
+    slot[6] = frame[4];
+    slot[7] = slot[8] = slot[9] = slot[10] = 0;
+    for (const uint32_t *p = (const uint32_t *)(svc[0] & ~3u), *e = p + 96; p < e && n < 11u; p++)
+        if (*p - 0x1000u < 0x34b000u && !(*p & 2u)) slot[n++] = *p;
     if ((*(volatile uint8_t *)0x60000000u) == 0x55u) {
         g_xf2_host_state = XF2_HOST_IDLE;
         XF2_WATCH_LIVE = 0;
@@ -219,12 +240,25 @@ __attribute__((naked)) void hook_xf2_irq(void) {
 static void __attribute__((target("thumb"),noinline)) xf2_expire(uint32_t now,uint32_t at,uint32_t cause) {
     if(XF2_AGED(now,at,XF2_STALL_US))xf2_trip(cause);
 }
+/* Defined with the session state in gapless.c. */
+int xf2_session_running(void);
 void __attribute__((target("thumb"))) xf2_supervise(void) {
     uint32_t now=PP5020_USEC_TIMER;
-    if(now-g_xf2_tick<50000u)return;
+    uint32_t gap=now-g_xf2_tick;
+    if(gap<50000u)return;
     g_xf2_tick=now;
     xf2_core_mark(4u);
     if(XF_COP_TRIP)xf2_trip(XF_COP_TRIP);
+    /* Nothing of ours runs between sessions: browsing, a library reload or a
+     * sync may block a task as long as stock lets it. After a sleep every
+     * stamp is old, so start the limits again instead of restarting. */
+    if(gap>=XF2_SLEEP_GAP_US || (!XF_XHNG && !xf2_session_running())) {
+        g_xf2_ui_at=g_xf2_worker_at=g_xf2_decode_at=g_xf2_open_at=g_xf2_disarm_since=g_xf2_usb_at=now;
+        g_audio_since=0;
+        g_audio_ur_since=0;
+        if(gap>=XF2_SLEEP_GAP_US)XF_COP_SINCE=XF_PUBLISH_SINCE=0;
+        return;
+    }
     /* Read the clock after each COP stamp to avoid racing a new frame. */
     uint32_t publish=XF_PUBLISH_SINCE;
     if(publish && XF2_AGED(PP5020_USEC_TIMER,publish & ~1u,1000000u))xf2_trip(XF_COP_PUBLISH);
@@ -258,7 +292,7 @@ void __attribute__((target("thumb"))) xf2_supervise(void) {
             xf2_expire(now,g_xf2_worker_at,g_xf2_pool_wait ? (XF_POOL | (2u << 8)) : (XF_WORKER | (2u << 8)));
         if(g_xf2_producing)xf2_expire(now,g_xf2_decode_at,XF_DECODER);
     }
-    xf2_expire(now,g_xf2_ui_at,XF_UI);
+    if(XF2_AGED(now,g_xf2_ui_at,XF_XHNG ? XF2_STALL_US : XF2_UI_STALL_US))xf2_trip(XF_UI);
 }
 
 /* Replace only the busy poll in stock 642b8. Preserve the original idle

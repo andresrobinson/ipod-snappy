@@ -93,6 +93,10 @@ def decode_fault_detail(words: tuple[int, ...]) -> dict | None:
             "writer": words[9] & 0xFFFF,
             "reader": (words[9] >> 16) & 0xFFFF,
         }
+    if cause == 0x19:
+        return {"cause": cause, "kind": {1: "undefined", 3: "prefetch", 4: "data"}.get(info, info),
+                "abort_lr": words[2], "task_lr": words[3], "r0": words[4], "r4": words[5],
+                "stack_code": [hex(w) for w in words[6:10] if w]}
     if cause == 0x17:
         flags = words[8]
         return {

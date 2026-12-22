@@ -1,4 +1,6 @@
-/* XFADE2 test images: host USB arm only. No Preferences or retained arm latch. */
+/* XFADE2 images: armed at idle when Settings > Playback > Crossfade is on, or
+ * by the USB command. A fault, a runaway skip or a USB disarm locks the
+ * automatic arming out until the next restart or a change of the setting. */
 #ifndef XFADE2_FAILSAFE_H
 #define XFADE2_FAILSAFE_H
 #include <stdint.h>
@@ -49,6 +51,8 @@ volatile uint32_t g_xf2_block_over20 __attribute__((section(".bss.host_arm")));
 static volatile uint8_t g_xf2_disarming, g_xf2_need_handback;
 static volatile uint8_t g_xf2_producing __attribute__((aligned(32)));
 static uint32_t g_xf2_disarm_since;
+static volatile uint8_t g_xf2_auto_off;
+static uint8_t *g_xf2_arena_raw;
 extern uint32_t __play_stage;
 #define XF2_PLAY (*(volatile uint32_t *)((uintptr_t)&__play_stage | 0x10000000u))
 #define XF2_PLAY_TAG 0x58465000u
@@ -117,6 +121,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_host_schedule_ui_ready
 #endif
 }
 
+static void __attribute__((target("thumb"),noinline)) xf2_host_scsi_disarm(void);
 static uint32_t xf2_host_irq_save(void) {
     uint32_t irq, masked;
     __asm__ volatile("mrs %0,cpsr\norr %1,%0,#0xc0\nmsr cpsr_c,%1" : "=r"(irq), "=r"(masked) :: "memory");
@@ -182,6 +187,26 @@ static void __attribute__((target("thumb"),noinline)) xf2_host_try_arm(void) {
     }
     xf2_host_irq_restore(irq);
 #endif
+}
+
+/* UI task, 20 times a second. Arms by itself while no song is loaded. In USB
+ * disk mode or with Crossfade Off it hands the arena back to stock: the
+ * library needs that memory to reload after a sync. */
+static void xf2_arena_free(void);
+int xf2_host_song_loaded(void);
+static void __attribute__((target("thumb"),noinline)) xf2_host_auto(void) {
+    int off = !xf2_fade_sec() && !g_xf2_auto_off;
+    if (xf2_session_running() || (!xf2_host_disk_mode() && xf2_host_song_loaded()))
+        return;
+    if (off || xf2_host_disk_mode()) {
+        if (g_xf2_host_state == XF2_HOST_ARMED) xf2_host_scsi_disarm();
+        else if (g_xf2_host_state == XF2_HOST_IDLE) xf2_arena_free();
+        return;
+    }
+    if (g_xf2_host_state != XF2_HOST_IDLE || g_xf2_auto_off || XF_BOOT_FAULT)
+        return;
+    xf2_host_poll_ui_ready();
+    if (g_xf2_ui_menu_up) g_xf2_host_state = XF2_HOST_PENDING;
 }
 
 static void __attribute__((target("thumb"),noinline)) xf2_host_scsi_arm(void) {

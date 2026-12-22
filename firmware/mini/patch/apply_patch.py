@@ -501,6 +501,20 @@ def main() -> int:
         struct.pack_into("<I", osos, setmask_addr, b_sm)
         print(f"  BRCH 0x{setmask_addr:08x}: 0xeaffffe9 -> 0x{b_sm:08x}  (b hook_set_menu_mask @ 0x{t_setmask:08x})")
 
+        if "hook_reset_menus" in syms:
+            # Reset Main Menu ends in b 0xc4358; keep Crossfade and Fast Slide.
+            assert struct.unpack_from("<I", osos, 0xB8080)[0] == 0xEA000000 | (((0xC4358 - 0xB8088) >> 2) & 0xFFFFFF)
+            b_rm = 0xEA000000 | (((syms["hook_reset_menus"] - 0xB8088) >> 2) & 0xFFFFFF)
+            struct.pack_into("<I", osos, 0xB8080, b_rm)
+            print(f"  BRCH 0x000b8080: b 0xc4358 -> 0x{b_rm:08x}  (b hook_reset_menus)")
+
+            # Stock holds 2 MB back while the song cache takes every 256 KB
+            # piece left, then frees it for everything else. Hold back 3.5 MB:
+            # the crossfade arena (1.45 MB) must not come out of stock's share.
+            assert struct.unpack_from("<I", osos, 0x31954)[0] == 0xE3A00980  # mov r0, #0x200000
+            struct.pack_into("<I", osos, 0x31954, 0xE3A0070E)                # mov r0, #0x380000
+            print("  WORD 0x00031954: mov r0, #0x200000 -> #0x380000  (free memory for the arena)")
+
         # Route custom Settings On/Off toggles (Shuffle Liked 0x7ff9, Hold Select 0x7feb)
         sv_addr = 0x0006FF24
         assert struct.unpack_from("<I", osos, sv_addr)[0] == 0xCA000073  # bgt 0x700f8

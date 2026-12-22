@@ -214,12 +214,20 @@ typedef struct {
 } gapless_entry_t;
 
 #ifdef PATCH_XFADE2
+/* Crossfade seconds, 0 = Off or Preferences not read yet. The CPU sets it with
+ * the menu word; both cores read it uncached (spare word of xf2_watch_line). */
+extern volatile uint32_t g_xf2_fade_sec;
+__asm__(".equ g_xf2_fade_sec, xf2_watch_line + 0x14000010\n.global g_xf2_fade_sec");
+#define xf2_fade_sec() g_xf2_fade_sec
+#define XF_CFG_FADE_SEC xf2_fade_sec()
+static void xf2_fade_load(uint32_t m) {
+    g_xf2_fade_sec = (0x0624u >> (4u * (((m >> 26) & 1u) | ((m >> 13) & 2u)))) & 15u;
+}
 #include "xfade2_failsafe.h"
 #include "xfade_policy.h"
 #if defined(PATCH_CROSSFADE)
-static int xf2_legacy_crossfade_path(void) {
-    return !xf2_fs_hooks_armed();
-}
+/* This build plays without overlap until the new engine is armed. */
+#define xf2_legacy_crossfade_path() 0
 #endif
 #endif
 
@@ -278,11 +286,13 @@ static uint8_t *g_last_db;
 #define STR_AUDIOBOOKS_LABEL_ID 0x00007fdau
 #define STR_FASTSLIDE_SET_ID   0x00007fd9u
 #define STR_FASTSLIDE_LABEL_ID 0x00007fd8u
+#ifndef PATCH_XFADE2
 static const char k_str_podcasts_set[]   = "Podcasts";
 static const char k_str_composers_set[]  = "Composers";
 static const char k_str_audiobooks_set[] = "Audiobooks";
 #ifdef PATCH_FASTSLIDE
 static const char k_str_fastslide_set[]  = "Fast Slide";
+#endif
 #endif
 static uint32_t g_last_menu_mask = 0x0b181201u;
 #endif
@@ -311,7 +321,9 @@ static uint32_t __attribute__((unused)) gapless_udiv64_32(uint64_t num, uint32_t
 #define STR_CROSSFADE_SET_ID   0x00007fe8u
 #define STR_CROSSFADE_LABEL_ID 0x00007fe7u
 #define MENU_BIT_CROSSFADE     (1u << 26)
+#ifndef PATCH_XFADE2
 static const char k_str_crossfade[] = "Crossfade";
+#endif
 #define xfade_udiv64_32 gapless_udiv64_32
 
 #define XFADE_SEC              2u
@@ -2222,6 +2234,9 @@ static void __attribute__((target("thumb"),noinline)) ui_receive_body(void *mail
         host_timer_start();
         if (g_xf2_disarming)
             xf2_host_scsi_disarm();
+#ifdef PATCH_XFADE2_FAILSAFE
+        xf2_host_auto();
+#endif
         if (g_xf2_host_state == XF2_HOST_PENDING)
             xf2_host_try_arm();
 #ifdef PATCH_LIVE_FB
@@ -2414,6 +2429,7 @@ static uint32_t xf2_scsi_body(void *lun, void *cmd_obj) {
             return 0u;
         }
         if (cdb[2] == 0x44u && cdb[3] == 0x53u && cdb[4] == 0x41u && cdb[5] == 0x52u) {
+            g_xf2_auto_off = 1u;
             xf2_host_scsi_disarm();
             return 0u;
         }
@@ -3173,6 +3189,7 @@ int hook_rating_commit(void *db, uint32_t track_idx, void *rec_in_np) {
 
 static const char k_str_popup_like[]   = "Like";
 static const char k_str_popup_unlike[] = "Unlike";
+#ifndef PATCH_XFADE2
 static const char k_str_popup_artist[] = "Browse Artist";
 static const char k_str_popup_album[]  = "Browse Album";
 #ifdef PATCH_RADIO
@@ -3203,6 +3220,7 @@ static const uint32_t k_menu_hold_popup_4[] = {
     0x00000024u, 0x00000024u, 0x00001b42u, CMD_POPUP_RADIO,  0x00000000u, (0x030au << 16) | STR_POPUP_RADIO_ID,  0x00000000u, 0x00005001u, STR_POPUP_RADIO_ID,  0x00000000u,
 };
 #endif
+#endif /* !PATCH_XFADE2 */
 #endif
 
 /* Hook at 0x00091e2c inside key-hold timer task (replaces bl 0x000a5ea4 PostEvent) */
@@ -3803,6 +3821,7 @@ void hook_ui_hold_event(void *ev) {
 #else
 #define EXTRA_SET_XFADE 0u
 #endif
+#ifndef PATCH_XFADE2
 /* Replacement for stock Settings Menu ('Menu' 0x278d @ 0x19ded8, stock count=15):
  * Inserts Hold Select (default On, bit 25), Start Radio (default On, bit 27),
  * Fast Slide (default On, bit 22), Podcasts (default Off, bit 28),
@@ -3854,6 +3873,7 @@ static const uint32_t k_settings_menu_custom[] = {
     0x00000024u, 0x00000022u, 0x00001b42u, 0x00001f9au, 0x0000ff98u, 0x0000ff99u, 0x00002838u, 0x00002780u, 0x0000ff99u, 0x00000000u,
 };
 #endif
+#endif
 
 #if defined(PATCH_COMPILATIONS) || defined(PATCH_LIKED) || defined(PATCH_SHUFFLELIKED) || defined(PATCH_HOLDSELECT) || defined(PATCH_CROSSFADE)
 typedef uint32_t (*fn_run_tcmd_t)(uint32_t cmd, void *args);
@@ -3877,6 +3897,7 @@ typedef void (*fn_db_void_t)(uint8_t *db);
 #define CMD_RECENTLY_ADDED      0x00007fd6u
 #define STR_RECENTLY_ADDED_ID   0x00007fd5u
 #define STR_RECENTLY_ADDED_SET  0x00007fd4u
+#define STR_SHUFFLE_LIKED_SET   0x00007ff5u
 #define MENU_BIT_RECENTLY_ADDED 0x80000000u
 
 #ifdef PATCH_COMPILATIONS
@@ -3895,6 +3916,7 @@ static const char k_str_liked[] = "Liked";
 static const char k_str_shuffle_liked[] = "Shuffle Liked";
 static const char k_str_recently_added[] = "Recently Added";
 
+#ifndef PATCH_XFADE2
 /* 23-entry replacement for stock Main Menu ('Menu' 0x2512 @ 0x19d7b8, stock count=21):
  * Visible order: Music, Shuffle Liked, Recently Added, Shuffle Songs, Backlight, Settings (+ stock Now Playing).
  */
@@ -3932,11 +3954,13 @@ static const uint32_t k_main_menu_shuffleliked[] = {
     /* Now Playing (stock, visible only while playing) */
     0x00000024u, 0x00000022u, 0x00001b3eu, 0x00001d22u, 0x00000000u, 0x000025f0u, 0x000025aeu, 0x00000008u, 0x000025f0u, 0x00000000u,
 };
+#endif
 
 /* Replacement for Settings > Main Menu ('Menu' 0x278f @ 0x19e134, stock count=19 -> 21).
  * Adds "Shuffle Liked" (bit 24) and "Recently Added" (bit 31) toggles.
  */
 #define MENU_BIT_SHUFFLE_LIKED 0x01000000u
+#ifndef PATCH_XFADE2
 static const uint32_t k_settings_main_menu_shuffleliked[] = {
     21u,
     0x00000024u, 0x00000026u, 0x00001b42u, 0x00001f5eu, 0x00000000u, 0x0307ff95u, 0x000025f3u, 0x00002780u, 0x0000ff95u, 0x00000000u,
@@ -3965,6 +3989,7 @@ static const uint32_t k_settings_main_menu_shuffleliked[] = {
     0x00000024u, 0x00000022u, 0x00001b42u, 0x00001f5eu, 0x00000000u, 0x0000ff84u, 0x00002603u, 0x00002780u, 0x0000ff84u, 0x00000000u,
     0x00000024u, 0x00000022u, 0x00001b42u, 0x0000200eu, 0x0000ff82u, 0x0000ff83u, 0x00002839u, 0x00002780u, 0x0000ff83u, 0x00000000u,
 };
+#endif
 #endif /* PATCH_SHUFFLELIKED */
 
 #if defined(PATCH_SHUFFLELIKED) || defined(PATCH_HOLDSELECT) || defined(PATCH_CROSSFADE) || defined(PATCH_RADIO) || defined(PATCH_COMPILATIONS) || defined(PATCH_FASTSLIDE)
@@ -3986,15 +4011,51 @@ static inline uint32_t custom_menu_xor_bits(void) {
 }
 
 #if defined(PATCH_COMPILATIONS) || defined(PATCH_LIKED)
+#ifdef PATCH_XFADE2
+static const uint32_t * __attribute__((target("thumb"),noinline)) build_music_menu(void);
+#else
 static const uint32_t *build_music_menu(void);
+#endif
 static void *g_music_menu_view;
+#ifdef PATCH_XFADE2
+static void *g_group_view; /* stock Settings > Main Menu, shared by our four groups */
+#endif
 static uint8_t g_reloading_music_menu;
 static uint8_t g_menu_mask_loaded;
 
 #ifdef PATCH_XFADE2
+/* Read a menu's rows again. Stock's ReloadMenu (0x7ee80) frees the old rows
+ * first, then leaves the old row through them. Away from the first row that
+ * restarted the player, so bind the new rows before freeing the old ones. */
+static void __attribute__((target("thumb"),noinline)) menu_view_reload(uint8_t *view, uint32_t screen) {
+    if (!view) return;
+    uint8_t *mgr = STOCK_GET_ROOT_WIN();
+    if (!mgr) return;
+    uint32_t vt = *(const uint32_t *)mgr;
+    if (!((void *(*)(uint8_t *, uint32_t))(vt + *(const uint32_t *)(vt + 0x9cu)))(mgr, screen))
+        return; /* gone: stock builds it again with the current rows */
+    uint32_t *old = *(uint32_t **)(view + 0xe8u);
+    uint8_t *rows = *(uint8_t **)(view + 0x8cu);
+    ((void (*)(void *, uint32_t))0x000bf59c)(view, 0u); /* MenuView: select row 0 */
+    if (rows) *(uint32_t *)(rows + 0x14u) = 0u;         /* row the list last drew */
+    void *res = *(void **)(view + 0x14u);
+    void *menu = res ? ((void *(*)(void *, uint32_t))0x000492f4)(res, screen)
+                     : ((void *(*)(uint32_t))0x00049334)(screen);
+    if (!menu) return;
+    ((void (*)(void *, void *))0x000c44b4)(view, menu);
+    if (old) ((void (*)(void *, uint32_t))(old[0] + *(const uint32_t *)old[0]))(old, 1u);
+}
 static void __attribute__((target("thumb"),noinline)) reload_music_menu_if_needed(void) {
 #else
 static void reload_music_menu_if_needed(void) {
+#endif
+#ifdef PATCH_XFADE2
+    if (!g_reloading_music_menu) {
+        g_reloading_music_menu = 1u;
+        menu_view_reload(g_music_menu_view, 0x25eeu);
+        g_reloading_music_menu = 0u;
+    }
+    return;
 #endif
     if (g_music_menu_view != (void *)0 && !g_reloading_music_menu) {
         g_reloading_music_menu = 1u;
@@ -4009,6 +4070,9 @@ void hook_bind_menu(void *view, void *menu) {
         if (mid == 0x25ee) {
             g_music_menu_view = view;
         }
+#ifdef PATCH_XFADE2
+        if (mid == 0x278f) g_group_view = view;
+#endif
     }
     ((void (*)(void *, void *))0x000c44b4)(view, menu);
 }
@@ -4029,6 +4093,9 @@ uint32_t hook_get_menu_mask(void *prefs) {
         uint32_t prev = g_last_menu_mask;
         (void)prev;
         g_last_menu_mask = m;
+#ifdef PATCH_XFADE2
+        xf2_fade_load(m);
+#endif
 #if defined(PATCH_COMPILATIONS) || defined(PATCH_LIKED)
         uint32_t vis_bits = MENU_BIT_PODCASTS | MENU_BIT_COMPOSERS | MENU_BIT_AUDIOBOOKS;
         if (!g_menu_mask_loaded || ((m ^ prev) & vis_bits) != 0u) {
@@ -4053,6 +4120,9 @@ void hook_set_menu_mask(void *prefs, uint32_t mask) {
         uint32_t prev = g_last_menu_mask;
         (void)prev;
         g_last_menu_mask = mask;
+#ifdef PATCH_XFADE2
+        xf2_fade_load(mask);
+#endif
         mask ^= custom_menu_xor_bits();
         ((void (*)(void *, uint32_t))0x000c4358)(prefs, mask);
 #if defined(PATCH_COMPILATIONS) || defined(PATCH_LIKED)
@@ -4156,6 +4226,7 @@ __attribute__((naked)) void hook_vm_native_call(void) {
 }
 #endif /* PATCH_SHUFFLELIKED */
 
+#ifndef PATCH_XFADE2
 /* Intercept Settings value query (0x0006ff24: bgt 0x700f8) so custom On/Off toggles
  * (Shuffle Liked 0x7ff9, Hold Select 0x7feb, Crossfade 0x7fe8, Start Radio 0x7fe3,
  * Podcasts 0x7fe1, Composers 0x7fdf, Compilations 0x7fdd) route to 0x0007099c.
@@ -4236,6 +4307,7 @@ __attribute__((naked)) void hook_setting_click_ext(void) {
         ".ltorg\n\t"
     );
 }
+#endif /* !PATCH_XFADE2 */
 #endif
 
 #if defined(PATCH_COMPILATIONS) || defined(PATCH_LIKED)
@@ -4245,6 +4317,9 @@ __attribute__((naked)) void hook_setting_click_ext(void) {
  */
 static uint32_t g_music_menu_dyn[1u + 10u * 10u];
 
+#ifdef PATCH_XFADE2
+#include "xfade2_menus.h"
+#else
 static const uint32_t *build_music_menu(void) {
     static const uint32_t k_all[10][10] = {
         /* 0: Playlists */
@@ -4301,6 +4376,7 @@ static const uint32_t *build_music_menu(void) {
     return g_music_menu_dyn;
 }
 #endif
+#endif
 #endif /* PATCH_COMPILATIONS || PATCH_LIKED || PATCH_SHUFFLELIKED */
 
 static __attribute__((naked)) const void *orig_get_resource(void *res, uint32_t tag, uint32_t id) {
@@ -4334,6 +4410,17 @@ const void *hook_get_resource(void *res, uint32_t tag, uint32_t id) {
         if (tag == 0x53747220u && id == STR_SNAPPY_VER_ID) { /* 'Str ' 1.1 */
             return (const void *)k_str_snappy_ver;
         }
+#ifdef PATCH_XFADE2
+        if (tag == 0x4d656e75u) {
+            const void *menu = menu_resource(id);
+            if (menu) return menu;
+        }
+        if (tag == 0x53747220u) {
+            const char *text = menu_string(id);
+            if (text) return text;
+            if (id == STR_SHUFFLE_LIKED_SET) return k_str_shuffle_liked;
+        }
+#else
 #if defined(PATCH_COMPILATIONS) || defined(PATCH_LIKED)
         if (tag == 0x4d656e75u && id == 0x25eeu) { /* 'Menu' Music */
             return (const void *)build_music_menu();
@@ -4346,6 +4433,9 @@ const void *hook_get_resource(void *res, uint32_t tag, uint32_t id) {
         if (tag == 0x4d656e75u && id == 0x278fu) { /* 'Menu' Settings > Main Menu */
             return (const void *)k_settings_main_menu_shuffleliked;
         }
+#endif
+#endif /* !PATCH_XFADE2 */
+#ifdef PATCH_SHUFFLELIKED
         if (tag == 0x53747220u && id == STR_SHUFFLE_LIKED_ID) { /* 'Str ' Shuffle Liked */
             return (const void *)k_str_shuffle_liked;
         }
@@ -4381,6 +4471,7 @@ const void *hook_get_resource(void *res, uint32_t tag, uint32_t id) {
             }
         }
 #endif
+#ifndef PATCH_XFADE2
 #if defined(PATCH_HOLDSELECT) || defined(PATCH_CROSSFADE) || defined(PATCH_COMPILATIONS) || defined(PATCH_FASTSLIDE)
         if (tag == 0x4d656e75u && id == 0x278du) { /* 'Menu' Settings */
             return (const void *)k_settings_menu_custom;
@@ -4422,12 +4513,16 @@ const void *hook_get_resource(void *res, uint32_t tag, uint32_t id) {
             return (const void *)k_str_popup_radio;
         }
 #endif
+#endif /* HOLDSELECT */
+#endif /* !PATCH_XFADE2 */
+#ifdef PATCH_HOLDSELECT
         if (tag == 0x53747220u && id == STR_POPUP_LIKE_ID) {
             return (const void *)(g_popup_is_liked ? k_str_popup_unlike : k_str_popup_like);
         }
         if (tag == 0x53747220u && id == STR_POPUP_UNLIKE_ID) {
             return (const void *)k_str_popup_unlike;
         }
+#ifndef PATCH_XFADE2
         if (tag == 0x53747220u && id == STR_POPUP_ARTIST_ID) {
             return (const void *)k_str_popup_artist;
         }
@@ -4437,6 +4532,7 @@ const void *hook_get_resource(void *res, uint32_t tag, uint32_t id) {
         if (tag == 0x53747220u && id == STR_POPUP_TITLE_ID) {
             return (const void *)k_str_popup_title;
         }
+#endif
 #endif
     }
     return orig_get_resource(res, tag, id);
@@ -4531,6 +4627,16 @@ uint32_t hook_run_tcmd(uint32_t cmd, void *args) {
             }
             return 0u;
         }
+#ifdef PATCH_XFADE2
+        if (cmd - CMD_GROUP_FIRST < 4u) {
+            uint32_t group = cmd - CMD_GROUP_FIRST;
+            if (group != g_settings_group) {
+                g_settings_group = group;
+                menu_view_reload(g_group_view, 0x278fu);
+            }
+            return STOCK_RUN_TCMD(0x1b72u, args); /* stock Settings > Main Menu */
+        }
+#endif
         if (cmd == CMD_HOLD_POPUP_EXIT) {
             void *app = STOCK_GET_APPMGR();
             if (app != (void *)0) {
@@ -5519,6 +5625,18 @@ int __attribute__((target("thumb"))) xf2_host_playback_active(void) {
 
 int __attribute__((target("thumb"))) xf2_host_xf2_busy(void) {
     return g_xf2_producing || g_xf2_busy != 0u;
+}
+
+int __attribute__((target("thumb"))) xf2_host_song_loaded(void) {
+    return g_dev_ctl.cur_tid != 0u;
+}
+/* Something of ours can hang: a song opening, playing or handing back. Same
+ * engine choice as xf2_audio_watch, for a start our hooks have not seen. */
+int __attribute__((target("thumb"))) xf2_session_running(void) {
+    volatile uint8_t *e = g_audio_engine ? g_audio_engine : g_dev_ctl.cur_engine;
+    return g_xf2_active || g_xf2_session_live || g_xf2_busy || g_xf2_producing || g_xf2_opening ||
+        g_xf2_disarming || g_xf2_stock_loop || xf2_host_playback_active() ||
+        (e && (uint8_t)(e[0x2994u] - 1u) >= 2u);
 }
 
 void __attribute__((target("thumb"),noinline)) xf2_host_finish_disarm(void) {

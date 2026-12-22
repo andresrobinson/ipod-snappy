@@ -94,6 +94,7 @@ def reload_os(expected):
     reply = cpu.reg_read(UC_ARM_REG_R1) & 0xfffffff
     assert read(reply) == 0x58463248 and not read(reply + 4) & 0x10001
     assert read(reply + 44) & 0xfe == (0x80 | expected << 1 if expected else 0)
+    put(sym['g_xf2_fade_sec'], 2)  # Crossfade 2 s; the image starts it at 0
 
 
 def wedge():
@@ -306,6 +307,7 @@ def playback(legacy, controls=False):
     # Check wrap with live decoder/worker timestamps that could mask
     # the stall if the audio deadline shared either task's heartbeat.
     elapsed = 0
+    put(sym['g_xf2_tick'], start - 50000)  # not a sleep
     put(sym['g_xf2_active'], 1)
     cpu.mem_write(sym['g_xf2_producing'], b'\x01')
     for _ in range(31):
@@ -387,6 +389,7 @@ def runaway_skip():
         cpu.mem_write(host, b'\x02')
         put(sym['g_xf2_enabled'], 1)
         put(sym['g_last_menu_mask'], 1 << 26)
+        put(sym['g_xf2_fade_sec'], 2)
         put(sym['g_xf2_policy'], 0)
         put(sym['g_xf2_session_live'], 0)
         put(sym['g_dev_ctl'] + 24, 0)
@@ -519,12 +522,14 @@ def abort_and_fault_hygiene():
     # 3. Armed CPU abort (Undef / Prefetch / Data) records 0x19, disarms CPU,
     # and chains to 0x3b1f8.
     for site, kind in [(0x1b0, 1), (0x1c8, 3), (0x1e0, 4)]:
+        put(0x500000 + 52, 0x12340)
         put(watch, 1)
         cpu.mem_write(host, b'\x02')
         put(0x60000000, 0x55)
         call(site, 0x3b1f8, 0x500000, kind)
         assert read(0x4001ff34) == 0x5846e019
         assert read(watch) == 0 and cpu.mem_read(host, 1)[0] == 0
+        assert read(0x4001ff38) == 0x58464419 and read(0x4001ff3c) == kind and read(0x4001ff40) == 0x12340
         reload_os(25)
         assert read(0x4001ff34) == 0
 
@@ -826,9 +831,10 @@ def song_prime_and_recovery():
         put(addr, 0xe12fff1e)
     cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
     cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_xf2_enabled'], 1)
     put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_scratch_buf'], 0x14000000)
     put(sym['g_fifo_buf'], 0x14020000)
 
@@ -1179,9 +1185,10 @@ def dsar_handback_real_song():
     cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
     cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))  # mov r0, #1000; bx lr
     cpu.mem_write(0x10ca64, struct.pack('<II', 0xe1a00003, 0xe12fff1e))   # mov r0, r3; bx lr
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_xf2_enabled'], 1)
     put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_scratch_buf'], 0x14000000)
     put(sym['g_fifo_buf'], 0x14020000)
 
@@ -1693,7 +1700,7 @@ def accounting_real_song_start_seek_and_guard():
     cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
     cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))
     cpu.mem_write(0x10ca64, struct.pack('<II', 0xe1a00003, 0xe12fff1e))
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_xf2_enabled'], 1)
     put(sym['g_xf2_policy'], 1)
     put(sym['g_xf2_sc'], 0)
@@ -1711,6 +1718,7 @@ def accounting_real_song_start_seek_and_guard():
     put(sym['g_ring_rd'], 0)
     put(sym['g_fifo_len'], 0)
     put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_scratch_buf'], 0x14100000)
     put(sym['g_fifo_buf'], 0x14020000)
 
@@ -2036,8 +2044,9 @@ def stock_owned_and_ownership_tests():
     call(sym['xf2_watch_start'] | 1, stop)
     cpu.mem_write(host, b'\x02')
     put(sym['g_xf2_enabled'], 1)
-    put(sym['g_xf2_arena'], 0x14000000)
+    put(sym['g_xf2_arena'], 0x14600000)
     put(sym['g_last_menu_mask'], 1 << 26)  # MENU_BIT_CROSSFADE
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_scratch_buf'], 0x14500000)
     put(sym['g_fifo_buf'], 0x14540000)
 
@@ -2138,7 +2147,7 @@ def stock_owned_and_ownership_tests():
     cpu.mem_write(host, b'\x02')
     put(sym['g_xf2_enabled'], 1)
     put(sym['g_xf2_policy'], 0)  # force stock-owned while armed (policy_off = 3)
-    put(sym['g_xf2_arena'], 0x14000000)
+    put(sym['g_xf2_arena'], 0x14600000)
     put(sym['g_scratch_buf'], 0x14500000)
     put(sym['g_fifo_buf'], 0x14540000)
     put(sym['g_has_next_track'], 1)
@@ -2503,7 +2512,7 @@ def native_seek_and_headroom_check():
     cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
     cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))
     cpu.mem_write(0x10ca64, struct.pack('<II', 0xe1a00003, 0xe12fff1e))
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_xf2_enabled'], 1)
     put(sym['g_xf2_policy'], 1)
     put(sym['g_xf2_sc'], 0)
@@ -2521,6 +2530,7 @@ def native_seek_and_headroom_check():
     put(sym['g_ring_rd'], 0)
     put(sym['g_fifo_len'], 0)
     put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_scratch_buf'], 0x14100000)
     put(sym['g_fifo_buf'], 0x14020000)
 
@@ -2780,11 +2790,12 @@ def repo039_device_seek_and_scheduler_check():
     cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
     cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))
 
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_scratch_buf'], 0x440000)
     put(sym['g_xf2_ctl'] + 4, 1)
     put(sym['g_xf2_ctl'], 1)
     put(sym['g_last_menu_mask'], 0x20)
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_xfade_next_ok'], 1)
     put(sym['g_has_next_track'], 1)
     put(sym['g_xf2_ctl'] + 12, 32768)
@@ -3095,11 +3106,12 @@ def repo041_sp4_and_waker_proof_check():
     cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
     cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))
 
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_scratch_buf'], 0x440000)
     put(sym['g_xf2_ctl'] + 4, 1)
     put(sym['g_xf2_ctl'], 1)
     put(sym['g_last_menu_mask'], 0x20)
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_xfade_next_ok'], 1)
     put(sym['g_has_next_track'], 1)
     put(sym['g_xf2_ctl'] + 12, 32768)
@@ -3560,11 +3572,12 @@ def repo043_seek_gen_fuzz_and_headroom_check():
     cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
     cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
     cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_scratch_buf'], 0x440000)
     put(sym['g_xf2_ctl'] + 4, 1)
     put(sym['g_xf2_ctl'], 1)
     put(sym['g_last_menu_mask'], 0x20)
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_xfade_next_ok'], 1)
     put(sym['g_has_next_track'], 1)
     put(sym['g_xf2_ctl'] + 12, 32768)
@@ -3870,11 +3883,12 @@ def repo045_post_seek_restart_and_audio_watch():
         cpu.mem_write(0x20c10, struct.pack('<II', 0xe3a00000, 0xe12fff1e))
         cpu.mem_write(0x11a1a4, struct.pack('<II', 0xe3a00a01, 0xe12fff1e))
         cpu.mem_write(0x4001b8c0, struct.pack('<II', 0xe3a00ffa, 0xe12fff1e))
-        put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+        put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
         put(sym['g_scratch_buf'], 0x440000)
         put(sym['g_xf2_ctl'] + 4, 1)
         put(sym['g_xf2_ctl'], 1)
         put(sym['g_last_menu_mask'], 0x20)
+        put(sym['g_xf2_fade_sec'], 2)
         put(sym['g_xfade_next_ok'], 1)
         put(sym['g_has_next_track'], 1)
         put(sym['g_xf2_ctl'] + 12, 32768)
@@ -4596,10 +4610,11 @@ def repo047_detail_crumb_crossfade_seek_and_headroom():
     put(sym['g_last_engine'], engine)
     put(sym['g_audio_engine'], engine)
     put(sym['g_scratch_buf'], 0x440000)
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_xf2_enabled'], 1)
     put(sym['g_xf2_policy'], 1)
     put(sym['g_last_menu_mask'], 1 << 26)   # MENU_BIT_CROSSFADE on -> eligible=1
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_has_next_track'], 1)
     put(sym['g_xfade_next_ok'], 1)
     put(sym['g_xf2_host_state'], 2)
@@ -4950,10 +4965,11 @@ def repo049_per_insn_seek_invariant_and_debounce():
     put(sym['g_last_engine'], engine)
     put(sym['g_audio_engine'], engine)
     put(sym['g_scratch_buf'], 0x440000)
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_xf2_enabled'], 1)
     put(sym['g_xf2_policy'], 1)
     put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_has_next_track'], 1)
     put(sym['g_xfade_next_ok'], 1)
     put(sym['g_xf2_host_state'], 2)
@@ -5424,10 +5440,11 @@ def repo051_scrub_168s_audio_watch_and_dead_dsar():
     put(sym['g_last_engine'], engine)
     put(sym['g_audio_engine'], engine)
     put(sym['g_scratch_buf'], 0x440000)
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_xf2_enabled'], 1)
     put(sym['g_xf2_policy'], 1)
     put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_has_next_track'], 1)
     put(sym['g_xfade_next_ok'], 1)
     put(sym['g_xf2_host_state'], 2)
@@ -5899,10 +5916,11 @@ def repo053_track_end_crossfade_and_detail_crumbs():
         put(sym['g_last_engine'], engine)
         put(sym['g_audio_engine'], engine)
         put(sym['g_scratch_buf'], 0x440000)
-        put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+        put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
         put(sym['g_xf2_enabled'], 1)
         put(sym['g_xf2_policy'], 1)
         put(sym['g_last_menu_mask'], 1 << 26)
+        put(sym['g_xf2_fade_sec'], 2)
         put(sym['g_has_next_track'], 1)
         put(sym['g_xfade_next_ok'], eligible_flag)
         put(sym['g_xf2_host_state'], 2)
@@ -6442,10 +6460,11 @@ def repo055_start_replay_and_decode_exit_tag():
     put(sym['g_last_engine'], engine)
     put(sym['g_audio_engine'], engine)
     put(sym['g_scratch_buf'], 0x440000)
-    put(sym['g_xf2_arena'], 0x14200000 | 0x10000000)
+    put(sym['g_xf2_arena'], 0x14600000 | 0x10000000)
     put(sym['g_xf2_enabled'], 1)
     put(sym['g_boot_inited'], 0xcafebabe)
     put(sym['g_last_menu_mask'], 1 << 26)
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_has_next_track'], 1)
     put(sym['g_xfade_next_ok'], 1)
     put(sym['g_xf2_policy'], 1)
@@ -6779,6 +6798,7 @@ def repo057_usb_priority_and_wait_loop_check():
     put(sym['g_scratch_buf'], scratch)
     put(sym['g_xf2_arena'], arena)
     put(sym['g_last_menu_mask'], 1 << 9)  # MENU_BIT_CROSSFADE
+    put(sym['g_xf2_fade_sec'], 2)
     put(sym['g_has_next_track'], 1)
     put(sym['g_xfade_next_ok'], 1)
 
@@ -7356,7 +7376,7 @@ def repo057_usb_priority_and_wait_loop_check():
             put(sym['g_xf2_usb_busy'], 1)
             put(sym['g_xf2_usb_at'], st['now'])
             put(0x60005010, later)
-            put(sym['g_xf2_tick'], st['now'])
+            put(sym['g_xf2_tick'], later - 60_000)
             st['rebt'] = 0
             cpu.reg_write(UC_ARM_REG_CPSR, 0x13)
             cpu.reg_write(UC_ARM_REG_SP, 0xe88000)
@@ -7647,6 +7667,114 @@ def mp3_keeps_the_cache():
     print('PASS an MP3 keeps the decoder core cache on while armed')
 
 
+def video_style_menus_and_auto_arm():
+    """Settings groups, Crossfade Off/2/4/6 s, arming without USB, sleep."""
+    # The song cache leaves the arena on top of the 2 MB stock keeps free.
+    assert struct.unpack_from('<I', image, 0x31954)[0] == 0xe3a0070e
+    arena = 1411200 + 105856 + 28
+    assert 0x380000 - arena >= 0x200000
+    put(0x70000000, 0x32 << 16)
+    put(0x4001ff34, 0)
+    reload_os(0)
+    put(sym['g_boot_inited'], 0xcafebabe)
+
+    def menu(menu_id):
+        call(sym['menu_resource'] | 1, stop, menu_id)
+        p = cpu.reg_read(UC_ARM_REG_R0)
+        return [struct.unpack('<10I', cpu.mem_read(p + 4 + 40 * i, 40)) for i in range(read(p))]
+
+    def text(str_id):
+        call(sym['menu_string'] | 1, stop, str_id)
+        return bytes(cpu.mem_read(cpu.reg_read(UC_ARM_REG_R0), 16)).split(b'\0')[0].decode()
+
+    root = menu(0x278d)
+    assert [r[3] for r in root] == [0x1b6a, 0x7fc0, 0x7fc1, 0x7fc2, 0x7fc3, 0x1f9a]
+    assert [text(r[8]) for r in root[1:]] == ['Playback', 'Display', 'Menus', 'General', 'Reset Settings']
+    for group, (rows, title) in enumerate(((6, 'Playback'), (3, 'Display'), (26, 'Menus'), (5, 'General'))):
+        put(sym['g_settings_group'], group)
+        got = menu(0x278f)
+        assert len(got) == rows and text(0xfffb) == title, (title, len(got))
+        assert [r[5] >> 16 for r in got[:9]] == [0x307 + i for i in range(min(9, rows))]
+        assert all(r[0] == 0x24 and r[2] == 0x1b42 and r[8] == r[5] & 0xffff for r in got)
+    assert len(menu(0x2512)) == 23
+
+    # The setting: Off, 2, 4, 6 s, Off. The other menu bits stay.
+    settings, holder, prefs = 0x510000, 0x518000, 0x520000
+    cpu.mem_write(settings, bytes(0x100))
+    cpu.mem_write(prefs, bytes(0x2000))
+    put(settings + 0x58, holder)
+    put(holder, prefs)
+    other = 0xffffffff & ~(1 << 26 | 1 << 14)
+    put(prefs + 0xb34, 0x8b181201 & other)
+    call(sym['hook_get_menu_mask'], stop, holder)
+    before = cpu.reg_read(UC_ARM_REG_R0)
+    sec = lambda: read(sym['g_xf2_fade_sec'])
+    assert sec() == 4, sec()  # the default, also after Reset Settings
+    seen = []
+    for _ in range(4):
+        call(sym['xf2_fade_step'], stop, settings)
+        call(sym['xf2_fade_label'] | 1, stop)
+        label = cpu.reg_read(UC_ARM_REG_R0)
+        seen.append((sec(), 'Off' if label == 0x27a2 else text(label)))
+        call(sym['hook_get_menu_mask'], stop, holder)
+        assert (cpu.reg_read(UC_ARM_REG_R0) ^ before) & other == 0
+    assert seen == [(6, '6 s'), (0, 'Off'), (2, '2 s'), (4, '4 s')], seen
+    put(prefs + 0xb34, 0x8f185201)  # Off, menus changed
+    call(sym['hook_reset_menus'], stop, holder, 0x81201)
+    assert read(prefs + 0xb34) & 0x0400ffff == 0x04005201, hex(read(prefs + 0xb34))
+    call(sym['hook_get_menu_mask'], stop, holder)
+    assert sec() == 0
+
+    # Arming by itself.
+    state = lambda: cpu.mem_read(host, 1)[0]
+
+    def auto(**kw):
+        for name, value in dict(g_xf2_fade_sec=4, g_xf2_auto_off=0, g_xf2_ui_menu_up=1, g_xf2_disarming=0).items():
+            value = kw.get(name, value)
+            cpu.mem_write(sym[name], struct.pack('<I', value) if name.endswith('sec') else bytes([value]))
+        cpu.mem_write(host, bytes([kw.get('state', 0)]))
+        put(watch + 20, kw.get('fault', 0))
+        put(sym['g_dev_ctl'] + 24, kw.get('song', 0))
+        call(sym['xf2_host_auto'] | 1, stop)
+        return state()
+
+    assert auto() == 1
+    assert auto(g_xf2_fade_sec=0) == 0
+    assert auto(g_xf2_auto_off=1) == 0
+    assert auto(g_xf2_ui_menu_up=0) == 0
+    assert auto(fault=3) == 0
+    assert auto(song=7) == 0
+    assert auto(state=2) == 2
+    freed = []
+    hook = cpu.hook_add(UC_HOOK_CODE, lambda uc, a, n, u: freed.append(uc.reg_read(UC_ARM_REG_R0)),
+                        begin=0xf2798, end=0xf2798)
+    old = bytes(cpu.mem_read(0xf2798, 4))
+    put(0xf2798, 0xe12fff1e)
+    cpu.ctl_flush_tb()
+    put(sym['g_xf2_arena_raw'], 0x700010)
+    put(sym['g_xf2_arena'], 0x10700020)
+    assert auto(state=2, g_xf2_fade_sec=0) == 0 and not freed  # one tick to disarm
+    assert auto(g_xf2_fade_sec=0) == 0 and freed == [0x700010] and not read(sym['g_xf2_arena'])
+    cpu.hook_del(hook)
+    cpu.mem_write(0xf2798, old)
+    cpu.ctl_flush_tb()
+
+    # A sleep or a long stock job between songs must not restart the player.
+    reload_os(0)
+    now = 0x5000000
+    for reg, value in ((timer, now), (0x60004000, 1), (0x60004020, 1), (0x60005000, 0x80000000)):
+        put(reg, value)
+    call(0x1582e8, 0x1582ec)
+    call(sym['xf2_watch_start'] | 1, stop)
+    cpu.mem_write(host, b'\x02')
+    for gap in [50000] * 400 + [3600000000, 50000, 20000000, 50000]:
+        now = (now + gap) & 0xffffffff
+        put(timer, now)
+        call(0x1582e8, 0x1582ec)
+    assert not read(0x4001ff34) and state() == 2
+    print('PASS Settings groups, Crossfade Off/2/4/6 s, arming by itself, idle and sleep')
+
+
 baseline = sha256((build / 'image.img').read_bytes()).hexdigest() == (
     'fc5a24320a7ed4fa5a3d55cde70b25054a10fd7605b7c484bc6fea58f446abd4')
 playback(baseline)
@@ -7676,3 +7804,4 @@ if not baseline:
     codec_change_keeps_output()
     skip_waits_for_parser_close()
     mp3_keeps_the_cache()
+    video_style_menus_and_auto_arm()

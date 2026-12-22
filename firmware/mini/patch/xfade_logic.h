@@ -13,16 +13,22 @@
 /* Task 033: native 44.1 kHz arena contract, stereo PCM16.
  * Partition sizes include padding and are multiples of 32 bytes.
  * Historical SRC experiments require an explicit HOST-ONLY opt-in. */
-#if defined(PATCH_XFADE2)
-#define XF_PREFETCH_SEC 3u
-#define XF_A_RUNWAY_FRAMES (44100u * (2u + XF_PREFETCH_SEC))
+#if defined(PATCH_XFADE2) || defined(XF_HOST_DEVICE_SIZES)
+/* Keep the fade plus 3 s of a song ahead (2 s for the longest fade), so the
+ * next song can open before the fade starts. The ring adds 0.6 s for it. */
+#define XF_A_RUNWAY_FRAMES (44100u * (XF_CFG_FADE_SEC >= 6u ? 8u : XF_CFG_FADE_SEC + 3u))
+#define XF_A_PARTITION_BYTES 1411200u /* 8 s */
+#define XF_B_PARTITION_BYTES 105856u
+#define XF_SCRATCH_BYTES 0u
 #else
 #define XF_A_RUNWAY_FRAMES 194784u
 #endif
+#ifndef XF_A_PARTITION_BYTES
 #define XF_B_HEAD_FRAMES 97020u /* exactly 2.2 s; partition has 4 spare frames */
 #define XF_A_PARTITION_BYTES 779136u
 #define XF_B_PARTITION_BYTES 388096u
 #define XF_SCRATCH_BYTES 32768u
+#endif
 #define XF_ARENA_BYTES (XF_A_PARTITION_BYTES + XF_B_PARTITION_BYTES + XF_SCRATCH_BYTES)
 #define XF_HEAP_RESERVE 294936u
 #define XF_ALLOC_OVERHEAD 32u /* stock header 4 + worst base alignment loss 28 */

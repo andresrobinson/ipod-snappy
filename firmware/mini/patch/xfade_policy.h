@@ -2,7 +2,9 @@
 #ifndef XFADE_POLICY_H
 #define XFADE_POLICY_H
 #include <stdint.h>
+#ifndef XF_CFG_FADE_SEC /* the firmware reads Settings > Playback > Crossfade */
 #define XF_CFG_FADE_SEC 2u
+#endif
 enum { XF_COV_FADED=1, XF_COV_GAPLESS_ALBUM_ORDER=2, XF_COV_SHORT_LT_500MS=3,
        XF_COV_FORMAT_MISMATCH=4, XF_COV_OTHER=5 };
 static inline uint32_t xf_ms_frames(uint32_t rate,uint32_t ms){return (rate*ms+999u)/1000u;}

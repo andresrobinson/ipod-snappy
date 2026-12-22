@@ -399,13 +399,15 @@ static void __attribute__((target("thumb"),noinline)) xf2_boot(void) {
         uint32_t irq=xf2_irq();xf2_event_record(1);xf2_restore(irq);
         return;
     }
-    /* Alignment slack is outside the exact 1,200,000-byte retained arena. */
+    /* Alignment slack is outside the exact 1,517,056-byte arena. */
     xf2_stage(2);
     uint8_t *raw=STOCK_MALLOC(XF_ARENA_BYTES+28u);
     XF2_T.after=xf2_largest();
     if(raw)g_xf2_arena=(int16_t *)((((uintptr_t)raw+31u)&~31u)|0x10000000u);
     g_xf2_enabled=raw && xf_boot_post_enabled(XF2_T.after,XF2_T.after!=0);
+    g_xf2_arena_raw=raw;
     if(!g_xf2_enabled) {
+        xf2_arena_free();
 #ifdef PATCH_XFADE2_FAILSAFE
         g_xf2_host_boot_failed=1u;
 #endif
@@ -416,6 +418,11 @@ static void __attribute__((target("thumb"),noinline)) xf2_boot(void) {
     xf2_cache_flush();
     xf_audio_init(&XF2_A,g_xf2_epoch);
     uint32_t irq=xf2_irq();xf2_event_record(1);xf2_restore(irq);
+}
+static void __attribute__((target("thumb"),noinline)) xf2_arena_free(void) {
+    if(g_xf2_arena_raw)((void(*)(void *))0xf2798u)(g_xf2_arena_raw); /* pairs with 0xfb7b0 */
+    g_xf2_arena_raw=0;
+    g_xf2_arena=0;
 }
 static xf_audio_marks g_xf2_gained;
 static xf_gain_bindings g_xf2_gains;
@@ -529,6 +536,7 @@ static void __attribute__((target("thumb"),noinline)) xf2_track(void *player,uin
                 g_xf2_adv_n=0;
                 g_xf2_adv_t[0]=g_xf2_adv_t[1]=0;
                 xf2_restore(irq);
+                g_xf2_auto_off=1u;
                 xf2_host_scsi_disarm();
                 return;
             }
@@ -543,11 +551,11 @@ static void __attribute__((target("thumb"),noinline)) xf2_track(void *player,uin
     xf2_play(1);
     xf2_open_mark(1u);
     if(changed)
-        xf_change(&XF2_T.coverage,&g_xf2_history,(g_last_menu_mask&MENU_BIT_CROSSFADE)!=0);
+        xf_change(&XF2_T.coverage,&g_xf2_history,xf2_fade_sec()!=0);
     xf2_restore(irq);
     const uint8_t *prefs=ctrl?*(const uint8_t *const *)ctrl:0;
     if(!g_xf2_session_live)g_xf2_gains=(xf_gain_bindings){0};
-    g_xf2_policy=xf_audio_session(g_xf2_policy,g_xf2_enabled,(g_last_menu_mask&MENU_BIT_CROSSFADE)!=0,prefs && prefs[0xb1eu],!g_xf2_session_live);
+    g_xf2_policy=xf_audio_session(g_xf2_policy,g_xf2_enabled,xf2_fade_sec()!=0,prefs && prefs[0xb1eu],!g_xf2_session_live);
     g_xf2_sc=(g_xf2_policy&2u)!=0;
     if(!g_xf2_sc)g_xf2_gain=32768;
     XF2_T.sc_on=g_xf2_sc;XF2_T.gain=g_xf2_gain;
@@ -808,7 +816,7 @@ static uint32_t __attribute__((target("thumb"),noinline)) xf2_process(uint8_t *e
     }
     xf2_play(5);
     uint32_t bt0=PP5020_USEC_TIMER,irq=xf2_irq(),my_gen=XF2_A.gen,old_decided=xf_audio_current(&XF2_A)->decided;
-    if(!(g_last_menu_mask&MENU_BIT_CROSSFADE) && !old_decided)xf_audio_current(&XF2_A)->eligible=0;
+    if(!old_decided && !xf2_fade_sec())xf_audio_current(&XF2_A)->eligible=0;
     uint32_t pool_bytes=*(uint32_t *)(*(uint8_t **)(q+0x60u)+0x2cu);
     uint32_t wanted=pool_bytes/8u;if(wanted>XF_AUDIO_BLOCK)wanted=XF_AUDIO_BLOCK;
     uint32_t rendered=0;
@@ -1107,7 +1115,7 @@ start_source:
     if(!*(uint32_t *)(engine+0x1940u))XF2_COP[5]=0;
     for(uint32_t spins=0;;spins++) {
         if(!xf2_fs_hooks_armed() || g_xf2_stock_track)goto handback;
-        if(xf2_source_begin((uint32_t)((end-actual_begin)/frame_bytes),rate,channels,g_xfade_next_ok && (g_last_menu_mask&MENU_BIT_CROSSFADE),g_has_next_track)) {
+        if(xf2_source_begin((uint32_t)((end-actual_begin)/frame_bytes),rate,channels,g_xfade_next_ok && xf2_fade_sec(),g_has_next_track)) {
             break;
         }
         g_xf2_decode_at=PP5020_USEC_TIMER;
@@ -1226,6 +1234,9 @@ poll_commands:
             uint32_t reason=(engine[0x2994u]==1u || engine[0x2994u]==2u)?XF2_WAIT_PAUSED:
                 (xf_audio_room(&XF2_A)==0u?XF2_WAIT_ARENA_FULL:
                  (g_xf2_pool_wait?XF2_WAIT_POOL:XF2_WAIT_OTHER));
+            /* The next song can be a full runway ahead while seconds of this
+             * one still play. The worker and 0x17 limits cover that wait. */
+            if(reason==XF2_WAIT_ARENA_FULL)g_xf2_decode_at=PP5020_USEC_TIMER;
             xf2_decode_yield(reason);
         }
     }
@@ -1297,6 +1308,8 @@ static int __attribute__((target("thumb"))) xf2_usb_range(uint32_t addr,uint32_t
     (void)addr;(void)len;
     return 1; /* Lab image only: the host copies RAM out of a hung player. */
 #else
+    /* Screenshots any time. Other memory only while no song needs the bus. */
+    if((addr>=MINI_LCD_FB_ADDR && addr-MINI_LCD_FB_ADDR<3960u && len<=64u) || !xf2_session_running())return 1;
     uint32_t base=(uint32_t)&g_xf2_telem+0x10000000u;
     return addr>=base && len<=sizeof(g_xf2_telem) && addr-base<=sizeof(g_xf2_telem)-len;
 #endif

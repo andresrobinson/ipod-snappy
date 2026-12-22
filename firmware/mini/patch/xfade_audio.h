@@ -12,7 +12,7 @@
 #define XF_HOLD_MAX (8u*XF_AUDIO_BLOCK)
 #define XF_AUDIO_CAP ((XF_A_PARTITION_BYTES+XF_B_PARTITION_BYTES)/4u)
 #define XF_AUDIO_BLOCK 1024u
-#define XF_FADE_SEC 2u
+#define XF_FADE_SEC XF_CFG_FADE_SEC
 
 typedef struct {
     /* Producer-owned cache line (never dirtied by consumer during playback). */
