@@ -32,3 +32,4 @@ jobs:
           apt-get install -y --no-install-recommends ffmpeg libgpod4
           python3 -m pip install -r requirements.txt
       - run: make test
+      - run: SNAPPY_DB_BACKEND=libgpod make test

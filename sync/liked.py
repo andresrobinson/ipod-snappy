@@ -5,7 +5,11 @@ read or write the library. Seed and mirror I/O are explicit caller operations.
 """
 from __future__ import annotations
 
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 import hashlib
 import json
 import os
@@ -109,7 +113,7 @@ class Catalog:
     @classmethod
     def from_library(cls, root: Path, tracks: Iterable[dict]) -> Catalog:
         return cls(
-            (Track(str(Path(t["path"]).relative_to(root)), t["artist"], t["album"],
+            (Track(Path(t["path"]).relative_to(root).as_posix(), t["artist"], t["album"],
                    t["disc_nr"], t["track_nr"], t["title"]), Path(t["path"]))
             for t in tracks
         )
@@ -201,7 +205,11 @@ def read_likes(root: Path, catalog: Catalog) -> tuple[set[str], list[MatchNotice
 @contextmanager
 def _writer(root: Path):
     with (root / f"{FILENAME}.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if fcntl:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        else:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
         yield
 
 
@@ -214,11 +222,12 @@ def _atomic_write(path: Path, payload: bytes) -> None:
             os.fsync(out.fileno())
             out.close()
             os.replace(temp, path)
-            directory = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            if os.name != "nt":  # Windows cannot open a directory to flush it
+                directory = os.open(path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
         finally:
             temp.unlink(missing_ok=True)
 
@@ -288,7 +297,7 @@ def seed_from_plex(root: Path, catalog: Catalog, get: Callable[[str], Element],
     for item in candidates:
         path = plex_path(item)
         local = Path(unicodedata.normalize("NFC", path))
-        rel = norm_path(str(local.relative_to(base))) if local != base and local.is_relative_to(base) else None
+        rel = norm_path(local.relative_to(base).as_posix()) if local != base and local.is_relative_to(base) else None
         if rel is None:
             notices.append(MatchNotice("Plex seed", path or item.get("ratingKey") or "(no Plex path)",
                                        None, "no master-relative path"))

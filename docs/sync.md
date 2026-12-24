@@ -1,6 +1,12 @@
 # Sync a local library
 
-Use Linux with libgpod.so.4, FFmpeg with soxr, Mutagen and Pillow. The ctypes track layout assumes the tested 64-bit libgpod ABI. Use a disposable copy of the mounted filesystem for the first run. Include Device, iTunes, Music, Artwork and Snappy under `iPod_Control`. A database alone cannot exercise the file and identity checks.
+Use Linux with FFmpeg with soxr, Mutagen, Pillow and [pygpod](https://pypi.org/project/pygpod/) 0.2.3 (`python3 -m pip install -r requirements.txt`).
+
+pygpod reads and writes the iPod database by default. To use the previous library, install libgpod.so.4 and pass `--db-backend libgpod` (or set `SNAPPY_DB_BACKEND=libgpod`, which the other sync scripts also read). Its ctypes track layout assumes the tested 64-bit libgpod ABI. The pygpod path has passed the tests but not yet a physical iPod; its upstream reports hardware use on Classic 6G and 7G only. On a Classic it stores one cover copy per track (about 270 KB), where libgpod shares identical covers.
+
+Windows support is experimental: a two-track sync to a test directory works, but no device has been tried. Python cannot flush a whole volume there, so use Safely Remove Hardware before unplugging.
+
+ Use a disposable copy of the mounted filesystem for the first run. Include Device, iTunes, Music, Artwork and Snappy under `iPod_Control`. A database alone cannot exercise the file and identity checks.
 
 ## 1. Freeze the inputs
 

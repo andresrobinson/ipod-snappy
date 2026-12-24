@@ -2,6 +2,7 @@
 
 ## Sync
 
+- Read and write the iPod database with pygpod by default, and keep libgpod behind `--db-backend libgpod`. Fix the file flushing, locking and path handling that stopped the sync running on Windows (experimental). Neither has been tried on a physical iPod.
 - Keep the original audio on the player until a replacement passes every database check, and put it back if the sync fails.
 - Replace Apple Lossless tracks on the player with their cached AAC or MP3 copy. Keep Likes, play counts and playlists. Tracks outside the manifest or without a cached copy are left alone.
 

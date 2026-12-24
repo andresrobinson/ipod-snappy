@@ -1,4 +1,5 @@
 -r sync/requirements-artwork.txt
 mutagen
+pygpod==0.2.3
 numpy
 pytest

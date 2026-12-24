@@ -44,7 +44,7 @@ The comparison shows the layout change, including the closed artwork frame flush
 
 ## Quick start
 
-Use Linux, Python 3.12 or later, Make, a host C compiler, FFmpeg, libgpod.so.4 and the GNU Arm bare-metal toolchain. The reference builds use arm-none-eabi-gcc 14.2.1. Install the host packages with `python3 -m pip install -r requirements.txt` in your Python environment.
+Use Linux, Python 3.12 or later, Make, a host C compiler, FFmpeg and the GNU Arm bare-metal toolchain. The reference builds use arm-none-eabi-gcc 14.2.1. Install the host packages with `python3 -m pip install -r requirements.txt` in your Python environment.
 
 ```sh
 scripts/install-hooks.sh

@@ -543,7 +543,23 @@ class Itdb_Playlist(ctypes.Structure):
     ]
 
 
+def host_sync() -> None:
+    # shortcut: Windows has no sync(); eject the iPod safely there, add a volume flush if not enough
+    getattr(os, "sync", lambda: None)()
+
+
+def db_backend() -> str:
+    name = os.environ.get("SNAPPY_DB_BACKEND", "pygpod")
+    if name not in ("pygpod", "libgpod"):
+        raise SystemExit(f"SNAPPY_DB_BACKEND must be pygpod or libgpod, not {name!r}")
+    return name
+
+
 def load_libgpod():
+    """The database library: pygpod (default) behind libgpod's interface, or libgpod itself."""
+    if db_backend() == "pygpod":
+        import pygpod_backend
+        return pygpod_backend.load(sys.modules[__name__])
     libgpod = ctypes.CDLL("libgpod.so.4")
     glib = ctypes.CDLL("libglib-2.0.so.0")
 
@@ -612,7 +628,7 @@ def build_cache_lookup(cache_dir: str) -> dict[str, str]:
     for root, _, files in os.walk(cache_dir):
         for fn in files:
             full = os.path.join(root, fn)
-            rel = os.path.relpath(full, cache_dir)
+            rel = os.path.relpath(full, cache_dir).replace(os.sep, "/")
             lookup[nfc(rel)] = full
     return lookup
 
@@ -957,7 +973,7 @@ def sha256_file(path: str) -> str:
 def _copy_fsync_verified(src: str, dst: str) -> str:
     src_sha = sha256_file(src)
     shutil.copy2(src, dst)
-    with open(dst, "rb") as f:
+    with open(dst, "rb+") as f:  # Windows cannot flush a read-only handle
         os.fsync(f.fileno())
     dst_sha = sha256_file(dst)
     if src_sha != dst_sha:
@@ -987,7 +1003,7 @@ def backup_itunes_dir(mount: str, backup_root: str, host_state_path=None, likes_
     (Path(bk_dir) / "Artwork").mkdir()
     for src in sorted(artwork_dir.rglob("*")):
         if src.is_file():
-            rel = str(Path("Artwork") / src.relative_to(artwork_dir))
+            rel = (Path("Artwork") / src.relative_to(artwork_dir)).as_posix()
             dest = Path(bk_dir) / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             checksums.append((rel, _copy_fsync_verified(str(src), str(dest))))
@@ -1044,7 +1060,7 @@ def restore_itunes_backup(mount: str, bk_dir: str) -> dict[str, str]:
     itunes_dir = os.path.join(mount, "iPod_Control", "iTunes")
     checksums = read_backup_checksums(bk_dir)
     if (Path(bk_dir) / "Artwork").is_dir():
-        artwork_files = {str(p.relative_to(bk_dir)) for p in (Path(bk_dir) / "Artwork").rglob("*") if p.is_file()}
+        artwork_files = {p.relative_to(bk_dir).as_posix() for p in (Path(bk_dir) / "Artwork").rglob("*") if p.is_file()}
         if artwork_files - checksums.keys():
             raise SystemExit("Artwork backup files lack SHA256 checksums; refusing restore")
         artwork_dir = Path(mount) / "iPod_Control/Artwork"
@@ -1086,13 +1102,13 @@ def restore_itunes_backup(mount: str, bk_dir: str) -> dict[str, str]:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + f".restore.{os.getpid()}.tmp"
         shutil.copy2(src, tmp)
-        with open(tmp, "rb") as f:
+        with open(tmp, "rb+") as f:
             os.fsync(f.fileno())
         os.replace(tmp, dst)
         actual = sha256_file(dst)
         if actual != digest:
             raise SystemExit(f"Failed to restore {dst} cleanly: {actual} != {digest}")
-    os.sync()
+    host_sync()
     return checksums
 
 
@@ -2230,13 +2246,13 @@ def sync_artwork_only(args):
         try:
             shutil.copytree(stage / 'iPod_Control/Artwork', mount / 'iPod_Control/Artwork', dirs_exist_ok=True)
             (mount / 'iPod_Control/iTunes/iTunesDB').write_bytes(patched)
-            os.sync()
+            host_sync()
             verify_artwork_only(mount, bytes(patched))
             if fwid is not None and hash58.sign(patched, fwid) != bytes(patched):
                 raise RuntimeError('Classic Hash58 verification failed')
         except BaseException:
             restore_itunes_backup(str(mount), str(backup))
-            os.sync()
+            host_sync()
             raise
         print(f'Artwork-only backup: {backup}; post SHA256={hashlib.sha256(patched).hexdigest()}', flush=True)
 
@@ -2863,7 +2879,7 @@ def _sync_ipod(args: argparse.Namespace, replaced: list, backup: list) -> None:
                 os.makedirs(os.path.dirname(dst_fs), exist_ok=True)
                 tmp_fs = f"{dst_fs}.tmp.{os.getpid()}"
                 shutil.copy2(r["src_file"], tmp_fs)
-                with open(tmp_fs, "rb") as tf:
+                with open(tmp_fs, "rb+") as tf:
                     os.fsync(tf.fileno())
                 old_fs = ipod_path_to_fs(mount, r["old_ipod_path"])
                 kept_fs = old_fs
@@ -3638,7 +3654,7 @@ def _sync_ipod(args: argparse.Namespace, replaced: list, backup: list) -> None:
         libgpod.itdb_free(db)
         shutil.rmtree(art_tmp_dir, ignore_errors=True)
 
-    os.sync()
+    host_sync()
 
     v_err = ctypes.POINTER(GError)()
     db2 = libgpod.itdb_parse(mount.encode(), ctypes.byref(v_err))
@@ -3842,9 +3858,11 @@ def run_sample_rate_audit_cli(args: argparse.Namespace) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(
-        description="Local headless iPod sync via libgpod.so.4 using pre-built cache and manifest."
+        description="Local headless iPod sync using pre-built cache and manifest."
     )
     ap.add_argument("--mount", default="", help="Path to mounted iPod (or test copy root)")
+    ap.add_argument("--db-backend", choices=("pygpod", "libgpod"),
+                    help="Database library (default pygpod; libgpod is the legacy Linux one)")
     ap.add_argument(
         "--device",
         choices=("auto", *DEVICE_PROFILES),
@@ -3927,6 +3945,8 @@ def main() -> None:
     ap.add_argument("--no-generated-playlists", action="store_true", help="Skip generated playlist updates (preserve existing lists and state)")
     ap.add_argument("--playlist-date", help="UTC YYYY-MM-DD for deterministic generated playlist rotation (default: sync date)")
     args = ap.parse_args()
+    if args.db_backend:
+        os.environ["SNAPPY_DB_BACKEND"] = args.db_backend
     if args.audit_sample_rates:
         run_sample_rate_audit_cli(args)
         return
