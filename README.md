@@ -44,6 +44,8 @@ The comparison shows the layout change, including the closed artwork frame flush
 
 ## Quick start
 
+To check and install dependencies, run `python3 install.py` (Windows: `install.cmd`); see the [installer](docs/tools.md#installer).
+
 Use Linux, Python 3.12 or later, Make, a host C compiler, FFmpeg and the GNU Arm bare-metal toolchain. The reference builds use arm-none-eabi-gcc 14.2.1. Install the host packages with `python3 -m pip install -r requirements.txt` in your Python environment.
 
 ```sh

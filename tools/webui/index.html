@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snappy firmware builder</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f4f5f7, #101216); --card: light-dark(#fff, #191c22);
+    --line: light-dark(#dfe2e8, #2c313b); --text: light-dark(#14171c, #e9ebf0);
+    --muted: light-dark(#5b6270, #9aa2b1); --accent: light-dark(#0a5bd3, #7ab0ff);
+    --on-accent: light-dark(#fff, #0b1524); --good: light-dark(#11703a, #5fd38f);
+    --bad: light-dark(#b3261e, #ff8a80); --warn-bg: light-dark(#fff4d6, #33290f);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+  header, main { max-width: 56rem; margin: 0 auto; padding: 0 1rem; }
+  header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; padding-top: 1.5rem; }
+  h1 { font-size: 1.5rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 0 0 .75rem; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; margin: 1rem 0; }
+  .muted { color: var(--muted); }
+  .good { color: var(--good); } .bad { color: var(--bad); }
+  .banner { background: var(--warn-bg); border-radius: 8px; padding: .75rem 1rem; margin: 1rem 0 0; }
+  .grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .choice { display: flex; gap: .6rem; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: .75rem; cursor: pointer; }
+  .choice:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .choice:has(input:disabled) { cursor: default; opacity: .75; }
+  .choice input { margin-top: .3rem; accent-color: var(--accent); }
+  .choice b { display: block; }
+  .choice small { display: block; color: var(--muted); }
+  .file { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; padding: .6rem 0; border-top: 1px solid var(--line); }
+  button, .button { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: .5rem 1rem; background: var(--card); color: var(--text); cursor: pointer; text-decoration: none; }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  pre { max-height: 22rem; overflow: auto; background: var(--bg); border-radius: 8px; padding: .75rem; white-space: pre-wrap; font-size: 12px; }
+  code { overflow-wrap: anywhere; }
+  .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Snappy firmware builder</h1>
+    <span class="muted">Builds images on this computer. It never writes to your iPod.</span>
+  </div>
+  <div class="row">
+    <span id="update" role="status" class="muted"></span>
+    <button id="check">Check for updates</button>
+  </div>
+</header>
+<main>
+  <p id="missing" class="banner" role="alert" hidden></p>
+
+  <section><fieldset><legend><h2>1. Your iPod</h2></legend><div id="models" class="grid"></div></fieldset></section>
+
+  <section>
+    <h2>2. Your stock firmware</h2>
+    <p class="muted">From your own iPod. Each file is checked, then kept in <code>local/webui/</code>.</p>
+    <div id="inputs"></div>
+  </section>
+
+  <section>
+    <h2>3. Features</h2>
+    <div class="grid">
+      <label class="choice"><input type="radio" name="mode" value="release" checked><span><b>Release</b><small>The tested set. Checked against the published hash.</small></span></label>
+      <label class="choice"><input type="radio" name="mode" value="custom" id="custom"><span><b>Custom</b><small id="customNote"></small></span></label>
+    </div>
+    <p id="untested" class="banner" hidden><strong>Untested.</strong> A custom combination may fail to build, or build an image that does not boot. Know how to restore your iPod first.</p>
+    <fieldset id="featureSet"><div id="features" class="grid" style="margin-top:1rem"></div></fieldset>
+  </section>
+
+  <section>
+    <h2>4. Build</h2>
+    <div class="row"><button id="build" class="primary">Build firmware</button><span id="message" role="status"></span></div>
+    <div id="result" hidden>
+      <p class="muted">SHA-256 <code id="sha"></code></p>
+      <p class="row"><a class="button primary" href="/image">Download image</a><button id="copy">Copy SHA-256</button></p>
+      <p class="banner"><strong>Do not write this file to a device directly.</strong> A wrong image can stop the iPod booting. Read the recovery notes in docs/how-it-works.md first.</p>
+    </div>
+    <details id="details"><summary>Build log</summary><pre id="log" tabindex="0">No build yet.</pre></details>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const headers = { "X-Token": "__TOKEN__" };
+let data, model = localStorage.getItem("model") || "video", chosen = {}, shown = "", timer;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function choice(type, name, checked, title, note, extra, onchange, disabled = false) {
+  const input = el("input", { type, name, checked, onchange, disabled });
+  const text = el("span", {}, el("b", { textContent: title }), el("small", { textContent: note }));
+  if (extra) text.append(el("small", { textContent: extra }));
+  return el("label", { className: "choice" }, input, text);
+}
+
+const current = () => data.models.find(m => m.key === model);
+const custom = () => $("custom").checked;
+
+function renderModel() {
+  const m = current();
+  if (!chosen[model]) chosen[model] = new Set(m.features.map(f => f.key));
+  $("models").replaceChildren(...data.models.map(x =>
+    choice("radio", "model", x.key === model, x.name, "Stock firmware " + x.firmware,
+      x.inputs.every(i => i.ready) ? "✓ Stock files ready" : "", () => {
+        model = x.key; localStorage.setItem("model", model);
+        document.querySelector("[value=release]").checked = true; render();
+      })));
+}
+
+function renderInputs() {
+  $("inputs").replaceChildren(...current().inputs.map(i => {
+    const picker = el("input", { type: "file", id: i.key, onchange: () => upload(i.key, picker) });
+    const label = el("label", { htmlFor: i.key }, el("b", { textContent: i.label }), " ",
+      el("span", { className: i.ready ? "good" : "muted", textContent: i.ready ? "✓ verified" : "not added" }));
+    return el("div", { className: "file" }, label, picker);
+  }));
+}
+
+function renderFeatures() {
+  const m = current(), set = chosen[model], can = m.features.length > 0;
+  $("custom").disabled = !can;
+  $("customNote").textContent = can ? "Choose what goes in." : "Not available for this model yet.";
+  $("untested").hidden = !custom();
+  $("featureSet").hidden = !can;
+  $("featureSet").disabled = !custom();
+  $("features").replaceChildren(...m.features.map(f =>
+    choice("checkbox", f.key, custom() ? set.has(f.key) : true, f.name,
+      custom() && f.locked ? f.note + ". Always included for now." : f.note,
+      f.ipod ? "On the iPod: " + f.ipod : "", event => {
+        if (event.target.checked) { set.add(f.key); f.needs.forEach(n => set.add(n)); }
+        else {
+          set.delete(f.key);
+          m.features.filter(x => x.needs.includes(f.key)).forEach(x => set.delete(x.key));
+        }
+        renderFeatures();
+        document.querySelector(`#features [name="${f.key}"]`).focus();
+      }, f.locked)));
+}
+
+function renderJob() {
+  const job = data.job, busy = job.state === "building";
+  const ready = current().inputs.every(i => i.ready);
+  $("missing").hidden = !data.missing.length;
+  $("missing").textContent = "Cannot build yet. Missing: " + data.missing.join(", ") + ". Run install.py (install.cmd on Windows).";
+  $("build").disabled = busy || !ready || data.missing.length > 0;
+  $("message").className = job.state === "failed" ? "bad" : job.state === "done" ? "good" : "muted";
+  const name = data.models.find(m => m.key === job.model)?.name;
+  $("message").textContent = job.message ? `${name}: ${job.message} (${job.seconds}s)`
+    : ready ? "" : "Add the stock files in step 2.";
+  $("result").hidden = job.state !== "done";
+  $("sha").textContent = job.sha256;
+  if (job.log) $("log").textContent = job.log;
+  if (job.state === "failed") $("details").open = true;
+}
+
+function render() { renderModel(); renderInputs(); renderFeatures(); renderJob(); }
+
+async function refresh() {
+  clearTimeout(timer);
+  data = await (await fetch("/status")).json();
+  const inputs = JSON.stringify(data.models.map(m => m.inputs));
+  if (inputs !== shown) { shown = inputs; render(); } else renderJob();
+  if (data.job.state === "building") timer = setTimeout(refresh, 1000);
+}
+
+async function post(url, body) {
+  try {
+    const reply = await fetch(url, { method: "POST", headers, body });
+    return { ok: reply.ok, message: (await reply.json()).message };
+  } catch {
+    return { ok: false, message: "The server did not answer. Is it still running?" };
+  }
+}
+
+async function upload(key, picker) {
+  if (!picker.files[0]) return;
+  picker.disabled = true;
+  $("message").textContent = "Checking the stock file...";
+  const reply = await post("/upload?input=" + key, picker.files[0]);
+  picker.disabled = false;
+  await refresh();
+  $("message").textContent = reply.message;
+  $("message").className = reply.ok ? "good" : "bad";
+}
+
+$("build").onclick = async () => {
+  $("build").disabled = true;
+  const features = custom() ? [...chosen[model]] : null;
+  const reply = await post("/build", JSON.stringify({ model, features }));
+  await refresh();
+  if (!reply.ok) { $("message").textContent = reply.message; $("message").className = "bad"; }
+};
+$("check").onclick = async () => {
+  $("check").disabled = true;
+  $("update").textContent = "Checking...";
+  $("update").textContent = (await post("/updates")).message;
+  $("check").disabled = false;
+};
+$("copy").onclick = () => navigator.clipboard.writeText(data.job.sha256);
+document.querySelectorAll("[name=mode]").forEach(r => r.onchange = renderFeatures);
+
+refresh();
+</script>
+</body>
+</html>

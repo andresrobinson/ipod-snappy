@@ -6,6 +6,11 @@
 - Keep the original audio on the player until a replacement passes every database check, and put it back if the sync fails.
 - Replace Apple Lossless tracks on the player with their cached AAC or MP3 copy. Keep Likes, play counts and playlists. Tracks outside the manifest or without a cached copy are left alone.
 
+## Tools
+
+- Add an [installer](docs/tools.md#installer) that checks dependencies and asks before installing them.
+- Add a [local web page](docs/tools.md#firmware-builder-page) that verifies stock files, builds Video, Mini or Classic images, offers untested custom feature sets for Video and Mini, and checks for updates. It has not run a real build yet.
+
 ## Documentation
 
 - Check documentation in Git hooks and on each push and pull request. List all five [build output hashes](README.md#build-output-hashes) and distinguish Mini XF2 recovery from fault retention.

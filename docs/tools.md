@@ -63,3 +63,32 @@ State defaults to `local/mini`. The lead can reference the existing state in pla
 For each supervised run, check `python3 tools/mini/mini_xf2_arm.py status` and the screen. Start at idle Main without a pending request. Crossfade must not be Off: the player arms itself, and the test accepts that. Tools-only lacks XF2S. Run `python3 tools/mini/mini_xf2_hang_test.py KIND` once. Cases 1–4 cover IRQ mask, worker, decoder and USB. Case `0x12` requires the COP sleep path. For `0x16`, wait for the prompt after XHNG and start the reviewed native AAC track on the player. Check the screen before each key. Leave volume and settings alone.
 
 The host arms once if the player has not, sends one XHNG, waits up to 60 seconds for disconnect and follows up to three new USB generations for 90 seconds. It calls the shared boot routine once per USB screen generation. Require hands-free recovery to ready unarmed idle Main and a matching cause. Audio stall cause `0x17` indicates a frozen PCM clock and fails the strict `0x16` match. Only `--recovery-only` permits a cause warning on older builds. Stop on failure, preserve evidence and use [manual recovery](how-it-works.md#usb-and-recovery). Never count manual intervention as a pass.
+
+## Installer
+
+`install.py` checks the programs and Python packages Snappy needs and asks before installing each missing group. `--check` only reports.
+
+```sh
+python3 install.py
+```
+
+On Windows, run `install.cmd`. It checks Windows (for sync) and then WSL (for firmware builds). Linux packages are installed with `apt-get`; other distributions get a list. Python packages go into `local/venv-linux` or `local/venv-win32`, so run sync with that environment's Python.
+
+## Firmware builder page
+
+Build firmware images from a browser. In Linux or WSL, from the repository root:
+
+```sh
+python3 tools/webui/server.py
+```
+
+Open `http://localhost:8765`. On Windows, `start.cmd` does both steps.
+
+1. Choose Video 5.5G, mini 2G or Classic 7G.
+2. Add your [stock firmware](how-it-works.md#inputs). Each file must match its SHA-256, and is kept in the ignored `local/webui/` directory.
+3. Keep **Release**, or choose **Custom** to leave features out (Video and Mini only). Features the source cannot compile without are locked. Custom builds go to `build/webui/`, have no published hash and are untested.
+4. Build. A release image is offered only if it matches the release hash.
+
+**Check for updates** asks GitHub whether `origin` has a newer `main`. It downloads and changes nothing.
+
+The server listens on this computer only and never writes to a device. Do not write an image to an iPod directly; read [USB and recovery](how-it-works.md#usb-and-recovery).

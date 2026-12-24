@@ -19,3 +19,4 @@ Play Counts*
 *.sqlite*
 *.gpr
 *.rep/
+.claude/launch.json
