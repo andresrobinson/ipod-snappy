@@ -2265,7 +2265,35 @@ def verify_artwork_only(mount, expected):
         lib.itdb_free(db)
 
 
-def sync_ipod(args: argparse.Namespace) -> None:
+def finish_replacements(replaced: list[tuple[str, str | None, str | None]], ok: bool) -> None:
+    """Each entry is (new file, original path, where the original audio is kept)."""
+    for new, old, kept in replaced:
+        if ok:
+            if kept:
+                Path(kept).unlink(missing_ok=True)
+        elif kept == old:
+            Path(new).unlink(missing_ok=True)
+        elif os.path.exists(kept):
+            os.replace(kept, old)
+
+
+def sync_ipod(args: argparse.Namespace):
+    """Run a sync, keeping replaced audio until the new database has passed every check."""
+    replaced: list[tuple[str, str | None, str | None]] = []
+    backup: list[str] = []
+    try:
+        result = _sync_ipod(args, replaced, backup)
+    except BaseException:
+        if replaced:
+            # Database first: if it cannot be restored, leave both copies of the audio in place.
+            restore_itunes_backup(args.mount, backup[0])
+            finish_replacements(replaced, ok=False)
+        raise
+    finish_replacements(replaced, ok=True)
+    return result
+
+
+def _sync_ipod(args: argparse.Namespace, replaced: list, backup: list) -> None:
     artwork_only = bool(getattr(args, 'artwork_only', False))
     if getattr(args, 'refresh_artwork', False) and not artwork_only:
         raise SystemExit('--refresh-artwork requires --artwork-only')
@@ -2405,6 +2433,7 @@ def sync_ipod(args: argparse.Namespace) -> None:
 
     if not dry_run and not artwork_only:
         bk_dir = backup_itunes_dir(mount, args.backup_dir, play_host, likes_host)
+        backup.append(bk_dir)
         bk_sums = read_backup_checksums(bk_dir)
         sums_summary = ", ".join(f"{k}={v[:12]}" for k, v in sorted(bk_sums.items()))
         print(f"Backed up iTunesDB/Play Counts (SHA256 verified: {sums_summary}) to {bk_dir}", flush=True)
@@ -2836,11 +2865,16 @@ def sync_ipod(args: argparse.Namespace) -> None:
                 shutil.copy2(r["src_file"], tmp_fs)
                 with open(tmp_fs, "rb") as tf:
                     os.fsync(tf.fileno())
+                old_fs = ipod_path_to_fs(mount, r["old_ipod_path"])
+                kept_fs = old_fs
+                if old_fs == dst_fs:
+                    kept_fs = f"{dst_fs}.old"
+                replaced.append((dst_fs, old_fs, kept_fs))
+                # A leftover .old from an interrupted run is the real original: never overwrite it.
+                if old_fs == dst_fs and os.path.isfile(dst_fs) and not os.path.exists(kept_fs):
+                    os.replace(dst_fs, kept_fs)
                 os.replace(tmp_fs, dst_fs)
                 if not r["same_path"]:
-                    old_fs = ipod_path_to_fs(mount, r["old_ipod_path"])
-                    if old_fs and old_fs != dst_fs and os.path.isfile(old_fs):
-                        os.unlink(old_fs)
                     tr_r.ipod_path = gstr(r["new_ipod_path"])
 
                 is_mp3 = r["src_file"].lower().endswith(".mp3")

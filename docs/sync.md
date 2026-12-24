@@ -87,7 +87,7 @@ To write, remove `--dry-run` only after review. Supply the exact reviewed counts
 
 ## 7. Follow the write and verification
 
-The writer matches existing records, updates metadata in place, copies new files, writes gapless timing and optionally attaches thumbnails. It reparses the database and audits protected values. Classic needs a valid FireWireGUID for Hash58 signing. Do not substitute another device's identity. Use `--artwork-only` for a separate art repair or `--replace-only` for rate and lossless correction. Both normal and replacement syncs swap a manifest track listed as Apple Lossless for its cached copy. Finder leaves files below its target bit rate alone, so a near-silent lossless track can reach the player unconverted. Without a cached copy the track stays and is reported.
+The writer matches existing records, updates metadata in place, copies new files, writes gapless timing and optionally attaches thumbnails. It reparses the database and audits protected values. Classic needs a valid FireWireGUID for Hash58 signing. Do not substitute another device's identity. Use `--artwork-only` for a separate art repair or `--replace-only` for rate and lossless correction. Both normal and replacement syncs swap a manifest track listed as Apple Lossless for its cached copy. Finder leaves files below its target bit rate alone, so a near-silent lossless track can reach the player unconverted. Without a cached copy the track stays and is reported. The original audio stays on the player until the new database passes every check, so replacement needs free space for both copies. A failed run puts the database and audio back. An interrupted run can leave a `.old` file beside a track; it holds the original audio.
 
 ## 8. Audit and eject
 

@@ -700,6 +700,8 @@ class TestInplaceReplacementDryRunAndAudits(unittest.TestCase):
             pc_path = mount / "iPod_Control" / "iTunes" / "Play Counts"
             sha_itdb_pre = sync_ipod.sha256_file(str(itdb_path))
             sha_pc_pre = sync_ipod.sha256_file(str(pc_path))
+            music = mount / "iPod_Control" / "Music" / "F00"
+            audio_pre = {p.name: sync_ipod.sha256_file(str(p)) for p in music.iterdir()}
 
             orig_snapshot = sync_ipod.snapshot_device_tracks
             call_count = 0
@@ -744,6 +746,21 @@ class TestInplaceReplacementDryRunAndAudits(unittest.TestCase):
             self.assertEqual(sync_ipod.sha256_file(str(itdb_path)), sha_itdb_pre)
             self.assertTrue(pc_path.is_file())
             self.assertEqual(sync_ipod.sha256_file(str(pc_path)), sha_pc_pre)
+            # The original audio must survive too, with no leftovers.
+            self.assertEqual({p.name: sync_ipod.sha256_file(str(p)) for p in music.iterdir()}, audio_pre)
+
+    def test_replaced_audio_survives_until_success(self):
+        for ok in (True, False):
+            for same_path in (True, False):
+                with self.subTest(ok=ok, same_path=same_path), tempfile.TemporaryDirectory() as td:
+                    old = Path(td) / "a.m4a"
+                    new = old if same_path else Path(td) / "a.mp3"
+                    kept = Path(f"{old}.old") if same_path else old
+                    kept.write_text("original")
+                    new.write_text("replacement")
+                    sync_ipod.finish_replacements([(str(new), str(old), str(kept))], ok)
+                    want = {new.name: "replacement"} if ok else {old.name: "original"}
+                    self.assertEqual({p.name: p.read_text() for p in Path(td).iterdir()}, want)
 
     def test_audit_sample_rates_detects_manifest_and_device_violations_readonly(self):
         with tempfile.TemporaryDirectory() as td:
